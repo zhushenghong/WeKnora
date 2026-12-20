@@ -453,3 +453,22 @@ test('从多项里选择型号后，再补发不同证种不能忘记上一轮�
   const b = await ask('是的', both(), [yoga, radio], a.conversation);
   await ask('3C我有了，缺的那份麻烦补发', reply(radio), [radio], b.conversation);
 });
+
+test('旧表的空格和下划线两种处理器写法都要展示，回答 U7 的只选 256V', async t => {
+  const { ask } = await gateway(t);
+  const legacy = { ...sheet, content: [
+    '| AIO | F0JW004PCD | 小新 27-ILL U7256V16G512WL-11Q | CORE U7 256V/512GB M.2 PCIe 4.0 SSD/集成显卡/90W电源适配器/深空/16GB LPDDR5X 8533 MOP内存 | 5999 | 是 |',
+    '| AIO | F0JW0000CD | 小新 27-ILL U5226V16G512WL-11Q | CORE_U5_226V/16GB LPDDR5X 8533内存/512GB M.2 PCIe 4.0 SSD/集成显卡/90W_89电源适配器/深空 | 6299 | 是 |',
+  ].join('\n') };
+  const response = { refs: [legacy], answer: '请确认' };
+  const a = await ask('小新27寸普通版，512GB，深空色，多少钱？', response, []);
+  assert.deepEqual(a.choices, ['Ultra 7 256V', 'Ultra 5 226V']);
+  const b = await ask('U7的', response, [], a.conversation);
+  assert.match(b.text, /F0JW004PCD.*5999/su);
+  const c = await ask('这台内存多大？', response, [], b.conversation);
+  assert.match(c.text, /16GB/u);
+  assert.doesNotMatch(c.text, /SSD|电源适配器/u);
+  const d = await ask('小新27寸 U5 的多少钱', response, []);
+  assert.equal(d.choices.length, 1);
+  assert.match(d.choices[0], /Ultra 5 226V/u);
+});

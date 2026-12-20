@@ -65,7 +65,9 @@ function cellsOf(line) {
 }
 
 function characteristics(q) {
-  const parts = q.match(/RTX\d{4}|(?:CORE)?ULTRA[3579](?:\d{3}[A-Z])?|I[3579](?:-?\d{5})?|(?:8|16|24|32|64|128|256|512)GB?|[12]TB?|深空灰?|云影|海盐|黑色|白色|银色|灰色|独立显卡|独显|集成显卡|集显|核显|\d{2,3}W/gu) || [];
+  // 旧表同时出现 CORE U7 256V 和 CORE_U5_226V，按同一种规格比较和展示。
+  const normalized = q.replace(/(?<![A-Z])(?:CORE_?)?U_?([3579])_?(?=\d{3}[A-Z]|[^A-Z0-9]|$)/gu, 'ULTRA$1');
+  const parts = normalized.match(/RTX\d{4}|(?:CORE)?ULTRA[3579](?:\d{3}[A-Z])?|I[3579](?:-?\d{5})?|(?:8|16|24|32|64|128|256|512)GB?|[12]TB?|深空灰?|云影|海盐|黑色|白色|银色|灰色|独立显卡|独显|集成显卡|集显|核显|\d{2,3}W/gu) || [];
   return [...new Set(parts.map(s => s.replace(/^CORE/u, '').replace(/^独立显卡$/u, '独显')
     .replace(/^(集成显卡|核显)$/u, '集显').replace(/(\d[GT])$/u, '$1B')))];
 }
@@ -109,7 +111,7 @@ function similarName(model, key) {
 
 function filterRows(rows, terms, key) {
   const exact = key && rows.some(r => r.model.toUpperCase().includes(key));
-  const size = terms.match(/(?<!\d)(\d{2})(?=英?寸|[-_]|的|RTX|一体机|$|[，,。]|多少钱|价格|3C|证书)/u)?.[1];
+  const size = terms.match(/(?<!\d)(\d{2})(?=英?寸|[-_]|的|RTX|U(?:LTRA)?[3579]|一体机|$|[，,。]|多少钱|价格|3C|证书)/u)?.[1];
   const suffix = terms.replace(/(?:3C|CCC)(?=[^A-Z0-9]|$)/gu, '').match(/\d{2}[-_]([A-Z0-9]{2,8})/u)?.[1];
   const features = characteristics(terms);
   return rows.filter(row => {
@@ -208,7 +210,7 @@ export function chooseProduct(selection, raw) {
   } else {
     const label = options.find(o => compact(o.label) === q);
     if (label) items = label.items;
-    else if (/^(?:我要|要|选)?(?:\d{2}(?:英?寸)?|[12]TB?|(?:256|512)(?:GB?)?|\d{1,2}GB?|普通版?|PRO版?|集显|独显|深空灰?|云影|海盐|ULTRA[3579]|I[3579]){1,3}的?$/u.test(q)) {
+    else if (/^(?:我要|要|选)?(?:\d{2}(?:英?寸)?|[12]TB?|(?:256|512)(?:GB?)?|\d{1,2}GB?|普通版?|PRO版?|集显|独显|深空灰?|云影|海盐|U(?:LTRA)?[3579]|I[3579]){1,3}的?$/u.test(q)) {
       const terms = q.replace(/^(256|512)(?=的|$)/u, '$1GB');
       items = filterRows(options.flatMap(o => o.items), terms, '');
       if (!items.length) return { reply: { ...menu(search, options.flatMap(o => o.items)), text: '没找到这个配置，请再选一下。' } };
@@ -252,6 +254,11 @@ export function selectedAnswer(selected, query, refs) {
     const label = /代理/u.test(row.note) ? '代理参考价' : /零售/u.test(row.note) ? '零售参考价' : '参考价';
     lines.push(label + ' ' + row.amount + ' 元，实际成交请与原销售人员核实。');
   }
-  if (config.test(query) || lines.length === 1) lines.push(row.desc);
+  if (config.test(query) || lines.length === 1) {
+    const memory = row.desc.split('/').map(s => s.trim()).filter(s => /内存|DDR[3456]/iu.test(s));
+    // 单独问内存时只摘出同一行明确标注的内存项，不把硬盘或显存容量当成内存。
+    const onlyMemory = /内存/u.test(query) && !/显卡|硬盘|处理器|CPU|参数|配置|电源|屏幕/iu.test(query);
+    lines.push(onlyMemory && memory.length === 1 ? '内存规格为 ' + memory[0] + '。' : row.desc);
+  }
   return screenExcelAnswer(lines.join('\n'), true, '请补充商品型号或与原销售人员核实。');
 }
