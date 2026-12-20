@@ -54,6 +54,8 @@ data/*.db-shm
 test/data/mswag.txt
 
 # 敏感文件
+# 客服项目独立使用镜像启动，避免把其 .env 和营业资料传给上游构建器。
+deploy/weknora-customer/
 .env
 .env.lite
 *.pem

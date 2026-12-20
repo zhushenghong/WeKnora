@@ -1,0 +1,167 @@
+# 独立新实例，镜像固定到已核对的多架构清单。已有数据库升级需另行评估迁移。
+name: pc-weknora
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+services:
+  postgres:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}paradedb/paradedb:v0.25.11-pg17@sha256:78d65750f0f88a56548526201bcab9910f83b90fe929cdbf979890f3f80b0f95
+    environment:
+      POSTGRES_USER: pcshop
+      POSTGRES_DB: pcshop
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run sh start.sh first}
+    volumes: [pg:/var/lib/postgresql/data]
+    stop_grace_period: 1m
+    healthcheck:
+      test: [CMD, pg_isready, -U, pcshop, -d, pcshop]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [storage]
+  redis:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}library/redis:7.0-alpine@sha256:c9d92d840fd011c908f040592857c724ae6d877f2aba5c40ad963276507386b2
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?missing redis password}
+    command: ["sh", "-ec", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes: [queue:/data]
+    networks: [storage]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  docreader:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}wechatopenai/weknora-docreader:v0.9.1@sha256:809d0201da937f8f5acc5fc8d7a3b5aec5b0eaab2ddae76b53f71dd140e08b88
+    environment:
+      TZ: Asia/Shanghai
+      DOCREADER_GRPC_MAX_WORKERS: 2
+      DOCREADER_GRPC_MAX_FILE_SIZE_MB: 10
+    volumes: [scratch:/tmp/docreader]
+    networks: [storage]
+    healthcheck:
+      test: ["CMD", "grpc_health_probe", "-addr=localhost:50051"]
+      interval: 15s
+      timeout: 10s
+      start_period: 60s
+      retries: 8
+  app:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}wechatopenai/weknora-app:v0.9.1@sha256:66f26e5349b41acb7c683c32c3bd066121b6b931008b66c2f92304f51d84b426
+    networks: [storage, portal, admin, egress]
+    volumes:
+      - files:/data/files
+      - scratch:/tmp/docreader:ro
+      - ./config.yaml:/app/config/config.yaml:ro
+    environment:
+      TZ: Asia/Shanghai
+      LOG_LEVEL: warn
+      LLM_DEBUG_LOG: "false"
+      GIN_MODE: release
+      WEKNORA_LANGUAGE: zh-CN
+      DB_DRIVER: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: pcshop
+      DB_PASSWORD: ${DB_PASSWORD:?missing db password}
+      DB_NAME: pcshop
+      DB_SSLMODE: disable
+      RETRIEVE_DRIVER: postgres
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?missing redis password}
+      REDIS_DB: 0
+      REDIS_PREFIX: "stream:"
+      STREAM_MANAGER_TYPE: redis
+      DOCREADER_ADDR: docreader:50051
+      DOCREADER_TRANSPORT: grpc
+      STORAGE_TYPE: local
+      LOCAL_STORAGE_BASE_DIR: /data/files
+      MAX_FILE_SIZE_MB: 10
+      JWT_SECRET: ${JWT_SECRET:?missing JWT}
+      SYSTEM_AES_KEY: ${SYSTEM_AES_KEY:?missing AES key}
+      SYSTEM_SIGNING_KEY: ${SYSTEM_SIGNING_KEY:?missing signing key}
+      WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: ${ADMIN_EMAIL:?missing admin email}
+      DISABLE_REGISTRATION: ${DISABLE_REGISTRATION:-true}
+      WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED: "true"
+      WEKNORA_TENANT_ENABLE_RBAC: "true"
+      WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS: "false"
+      WEKNORA_SANDBOX_DOCKER_ENABLED: "false"
+      AUTO_MIGRATE: "true"
+      AUTO_RECOVER_DIRTY: "false"
+      OLLAMA_OPTIONAL: "true"
+      BATCH_EMBED_SIZE: 10
+      WEKNORA_ASYNQ_CORE_CONCURRENCY: 2
+      WEKNORA_ASYNQ_ENRICHMENT_CONCURRENCY: 2
+      WEKNORA_MODEL_MAX_CONCURRENCY: 5
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      docreader: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 8s
+      start_period: 60s
+      retries: 10
+  frontend:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}wechatopenai/weknora-ui:v0.9.1@sha256:f8da2f2fa71c283ed79288886ffeabc9c2cd913cba4f412003c57c6d75978b69
+    ports: ["127.0.0.1:18680:80"]
+    networks: [admin, ui_access]
+    environment:
+      APP_HOST: app
+      APP_PORT: 8080
+      APP_SCHEME: http
+      MAX_FILE_SIZE_MB: 10
+      MAX_SKILL_BUNDLE_SIZE_MB: 10
+      DEFAULT_LOCALE: zh-CN
+    depends_on:
+      app: {condition: service_healthy}
+  customer:
+    <<: *common
+    image: ${REGISTRY_PREFIX:-}library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [portal, web_access]
+    ports: ["127.0.0.1:18681:8088"]
+    working_dir: /srv
+    command: [node, server.mjs]
+    volumes:
+      - ./server.mjs:/srv/server.mjs:ro
+      - ./rules.mjs:/srv/rules.mjs:ro
+      - ./certificates.mjs:/srv/certificates.mjs:ro
+      - ./web:/srv/web:ro
+      - ./published:/srv/published:ro
+    environment:
+      CONTAINER: "yes"
+      MODE: ${MODE:-setup}
+      HUMAN_URL: ${HUMAN_URL:-}
+      BACKUP_PHONE: ${BACKUP_PHONE:-}
+      SITE_ORIGIN: ${SITE_ORIGIN:-}
+      PUBLIC_KBS: ${PUBLIC_KBS:-}
+      TRIAL_DOCUMENT_ID: ${TRIAL_DOCUMENT_ID:-}
+      CHANNEL_ID: ${CHANNEL_ID:-}
+      EMBED_TOKEN: ${EMBED_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8088/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+networks:
+  storage: {internal: true}
+  portal: {internal: true}
+  admin: {internal: true}
+  egress: {}
+  ui_access: {}
+  web_access: {}
+volumes:
+  pg: {}
+  queue: {}
+  files: {}
+  scratch: {}

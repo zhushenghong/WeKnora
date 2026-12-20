@@ -1,0 +1,631 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { answerOriginals, publicOriginals } from './certificates.mjs';
+import {
+  directReply,
+  excelReply,
+  handoff,
+  publicPrices,
+  screenAnswer,
+  screenExcelAnswer,
+  trialReply,
+} from './rules.mjs';
+
+const fallback = () => handoff('现在暂时无法核实，请点「联系人工」继续咨询。');
+const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(s);
+
+export function settings(env, catalog) {
+  const {
+    MODE: selected = 'setup',
+    SITE_ORIGIN: origin = '',
+    HUMAN_URL: human = '',
+    BACKUP_PHONE: phone = '',
+    CHANNEL_ID: channel,
+    EMBED_TOKEN: token,
+    PUBLIC_KBS: allowed = '',
+    TRIAL_DOCUMENT_ID: document = '',
+  } = env;
+  const pdf = selected === 'excel_pdf';
+  const excel = selected === 'excel' || pdf;
+  const mode = excel ? 'trial' : selected;
+  const kbs = new Set(
+    allowed
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+  if (!['live', 'manual', 'setup', 'preview', 'trial'].includes(mode))
+    throw Error('MODE 不是已知模式');
+  if (mode !== 'trial' && document) throw Error('非 AI 试用模式请清空手册 ID');
+  if (
+    mode === 'trial' &&
+    (!/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
+      !validId(allowed) ||
+      (excel ? Boolean(document) : !validId(document)) ||
+      !validId(channel) ||
+      !/^em_[a-zA-Z0-9_.-]{12,}$/.test(token || '') ||
+      human ||
+      phone ||
+      catalog)
+  )
+    throw Error('请核对专用渠道、单个公开库和资料模式。只有手册模式需要指定文档编号。');
+  if (
+    mode === 'preview' &&
+    (catalog?.demo !== true ||
+      !catalog.products?.length ||
+      !catalog.faq?.length ||
+      !/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
+      token ||
+      channel ||
+      kbs.size ||
+      human ||
+      phone)
+  )
+    throw Error('浏览器试用仅可加载演示资料，不能绑定渠道、知识库或联系方式');
+  if (
+    ['live', 'manual'].includes(mode) &&
+    (!/^https:\/\/[a-z0-9.-]+$/.test(origin) ||
+      !/^https:\/\/(?:work|kf)\.weixin\.qq\.com\/kf\/[a-zA-Z0-9_-]+$/.test(human) ||
+      !/^\+?\d[\d-]{5,18}\d$/.test(phone) ||
+      !/^\d{7,15}$/.test(phone.replace(/[+-]/g, '')))
+  )
+    throw Error('请检查站点域名、微信客服链接和备用电话');
+  if (
+    mode === 'live' &&
+    (!validId(channel) ||
+      !/^em_[a-zA-Z0-9_.-]{12,}$/.test(token || '') ||
+      kbs.size !== 2 ||
+      ![...kbs].every(validId) ||
+      catalog?.demo !== false ||
+      !catalog.products?.length ||
+      !catalog.faq?.length)
+  )
+    throw Error('请配置渠道、两个公开库和正式资料');
+  return {
+    mode,
+    excel,
+    pdf,
+    origin,
+    human,
+    phone,
+    channel,
+    token,
+    kbs,
+    document,
+    catalog,
+    upstream: 'http://app:8080',
+    timeout: excel ? 35000 : 14000,
+    perMinute: mode === 'trial' ? 6 : 12,
+    daily: mode === 'trial' ? 100 : 1000,
+    concurrent: excel ? 2 : mode === 'trial' ? 3 : 5,
+  };
+}
+
+const trialUnknown = '公开资料中没有足够信息，请补充完整型号或与原销售人员核实。';
+
+// 网页渠道会省略合并段的子段列表。用同一渠道只读回查，原段必须完整落在本轮检索结果内。
+async function verifyMergedChunk(id, refs, endpoint, headers, signal, excel) {
+  const response = await fetch(endpoint + '/chunks/' + id, { headers, signal, redirect: 'error' });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return false;
+  }
+  const { success, data } = await response.json();
+  if (
+    !success ||
+    data?.id !== id ||
+    data.is_enabled !== true ||
+    data.chunk_type !== 'text' ||
+    typeof data.content !== 'string' ||
+    !data.content.trim() ||
+    !Number.isInteger(data.start_at) ||
+    !Number.isInteger(data.end_at) ||
+    data.start_at >= data.end_at
+  )
+    return false;
+  return refs.some(
+    (r) =>
+      r.knowledge_base_id === data.knowledge_base_id &&
+      r.knowledge_id === data.knowledge_id &&
+      Number.isInteger(r.start_at) &&
+      Number.isInteger(r.end_at) &&
+      r.start_at <= data.start_at &&
+      typeof r.content === 'string' &&
+      // Excel 的分段会重复表头，合并后 end_at 可能只覆盖首段。另用合并正文的字符数核对上界。
+      (r.end_at >= data.end_at ||
+        (excel && /\.xlsx$/iu.test(r.knowledge_filename) &&
+          r.end_at > r.start_at &&
+          r.start_at + Array.from(r.content).length >= data.end_at)) &&
+      r.content.includes(data.content.trim()),
+  );
+}
+
+// 混合模式只放行同一个公开库中的一份工作簿和 PDF。分析结果必须能对应到本轮工作簿。
+function excelReferences(refs, kbs, pdf) {
+  const documents = new Map();
+  const chunks = new Map();
+  let workbook;
+  for (const ref of refs) {
+    if (!validId(ref?.id) || !validId(ref.knowledge_id)) return false;
+    if (ref.id.startsWith('analysis_')) continue;
+    const { knowledge_id: doc, knowledge_filename: file } = ref;
+    if (!kbs.has(ref.knowledge_base_id) || typeof file !== 'string') return false;
+    if (/\.xlsx$/iu.test(file)) {
+      if (workbook && doc !== workbook) return false;
+      workbook = doc;
+    } else if (!pdf || !/\.pdf$/iu.test(file)) return false;
+    if (documents.has(doc) && documents.get(doc) !== file) return false;
+    documents.set(doc, file);
+    for (const id of [ref.id, ...(Array.isArray(ref.sub_chunk_id) ? ref.sub_chunk_id : [])]) {
+      if (!validId(id) || id.startsWith('analysis_') || (chunks.has(id) && chunks.get(id) !== doc))
+        return false;
+      chunks.set(id, doc);
+    }
+  }
+  return documents.size > 0 && refs.every((r) => !r.id.startsWith('analysis_') ||
+    (workbook && r.id === 'analysis_' + workbook && r.knowledge_id === workbook &&
+      (!r.knowledge_base_id || kbs.has(r.knowledge_base_id)) &&
+      (!r.knowledge_filename || r.knowledge_filename === documents.get(workbook))));
+}
+
+async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signal, cfg) {
+  const { excel, pdf } = cfg;
+  // 引用由多个流式片段拼成，必须整条核验后再去除文件名和内部编号。
+  let verified = searched && refs.length > 0;
+  const missing = new Set();
+  const cited = new Set();
+  const plain = answer.replace(
+    /<kb\s+doc="([^"<>]*)"\s+chunk_id="([\w-]+)"(?:\s+kb_id="([\w-]*)")?\s*\/>/gu,
+    (_, file, chunk, kb = '') => {
+      if (excel && chunk.startsWith('analysis_')) {
+        if (
+          !refs.some((r) => r.id === chunk) ||
+          (kb && !refs.some((r) => r.knowledge_base_id === kb))
+        )
+          verified = false;
+        return '';
+      }
+      if (!kb) verified = false;
+      // 相邻产品合并召回时，引用仍指向原始段落。只认可本轮同库同手册明确列出的编号。
+      const matched = refs.find(
+        (r) =>
+          r.knowledge_base_id === kb &&
+          (r.id === chunk || (Array.isArray(r.sub_chunk_id) && r.sub_chunk_id.includes(chunk))),
+      );
+      if (matched && matched.knowledge_filename === file) cited.add(matched);
+      if (!matched) {
+        if (
+          !refs.some((r) => r.knowledge_base_id === kb) ||
+          !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu.test(chunk)
+        )
+          verified = false;
+        else missing.add(chunk);
+      }
+      return '';
+    },
+  );
+  if (
+    /[<>]|chunk_id|kb_id|knowledge_id|\.txt\b|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/iu.test(
+      plain,
+    )
+  )
+    verified = false;
+  // 手册会提醒用户勿发税号、密码等。只改写明确的否定提醒，实际号码和索取信息的句子仍须拦截。
+  const safeText = plain
+    .replaceAll('**', '')
+    // 模型有时另起一行复述检索条数。这种系统说明不代表产品数量。
+    .replace(
+      /^当前检索内容仅展示\s*\d+\s*条候选内容中的前\s*\d+\s*条，候选条数不代表[^。\n]{1,20}总数。$/gmu,
+      '',
+    )
+    .replace(
+      /(?:请勿|切勿|不要|不应|无需)(?:在咨询中)?(?:发送|提供|提交|上传)(?:完整的?)?(?:税号|验证码|密码|手机号|身份证)(?:(?:、|或|和)(?:密码|验证码|发票照片|完整订单截图|税号))*(?=[。，！\n]|$)/gu,
+      '请勿发送个人信息或订单资料',
+    );
+  // 只核验通过内容检查的回答，限制单次追查次数，并与问答共享超时。
+  const trusted = verified && missing.size <= 4;
+  const pdfTexts = pdf && trusted
+    ? refs.filter((r) => !r.id.startsWith('analysis_') && /\.pdf$/iu.test(r.knowledge_filename)
+        && typeof r.content === 'string').map((r) => r.content)
+    : [];
+  const result = excel
+    ? screenExcelAnswer(safeText, trusted, trialUnknown, pdfTexts)
+    : screenAnswer(safeText, trusted, trialUnknown);
+  if (result.text === trialUnknown) return result;
+  for (const id of missing) {
+    if (!(await verifyMergedChunk(id, refs, endpoint, headers, signal, excel)))
+      return handoff(trialUnknown);
+  }
+  if (pdf && !result.human && cfg.originals) {
+    const entries = answerOriginals(cfg.originals, refs, cited, result.text,
+      cfg.question, shanghaiDay(), cfg.topic);
+    if (entries.length) result.attachments = entries.map(cfg.issueLink);
+  }
+  return result;
+}
+
+const shanghaiDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+
+async function weknora(cfg, session, query) {
+  const headers = {
+    'Content-Type': 'application/json',
+    Origin: cfg.origin,
+    Authorization: 'Embed ' + cfg.token,
+  };
+  const endpoint = cfg.upstream + '/api/v1/embed/' + cfg.channel;
+  const signal = AbortSignal.timeout(cfg.timeout);
+  const post = async (path, body) => {
+    const res = await fetch(endpoint + path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+      redirect: 'error',
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw Error('upstream_' + res.status);
+    }
+    return res;
+  };
+  if (!session.id) {
+    const created = await (await post('/sessions', {})).json();
+    if (!created.success || !validId(created.data?.id) || !created.data.sig)
+      throw Error('no_session');
+    session.id = created.data.id;
+    session.sig = created.data.sig;
+  }
+  headers['X-Embed-Session'] = session.sig;
+  const stream = await post('/knowledge-chat/' + session.id, {
+    query,
+    agent_enabled: false,
+    web_search_enabled: false,
+    disable_title: true,
+    reasoning_effort: 'off',
+  });
+  if (!stream.headers.get('content-type')?.includes('text/event-stream')) throw Error('not_sse');
+  // 先把回答收完再检查，避免报价、内部引用或半句话先到达客户手机。
+  let pending = '',
+    answer = '',
+    bytes = 0;
+  const refs = [];
+  let searched = false;
+  for await (const chunk of stream.body.pipeThrough(new TextDecoderStream())) {
+    bytes += chunk.length;
+    if (bytes > 512000) throw Error('stream_limit');
+    pending += chunk;
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const event = JSON.parse(line.slice(5));
+      const kind = event.response_type;
+      // 快速问答也会发送工具进度。仅接收本地知识检索，工具输出永不转给访客。
+      if (cfg.mode === 'trial' && ['tool_call', 'tool_result'].includes(kind)) {
+        const data = event.data;
+        if (data?.tool_name !== 'knowledge_search' || data.truncated) throw Error('unfinished');
+        if (kind === 'tool_result') {
+          if (data.search_source !== 'knowledge' || data.web_count !== 0) throw Error('unfinished');
+          searched = data.success === true;
+        }
+        continue;
+      }
+      if (
+        [
+          'error',
+          'stop',
+          'tool_call',
+          'tool_result',
+          'memory_recalled',
+          'tool_approval_required',
+        ].includes(kind) ||
+        event.data?.truncated
+      )
+        throw Error('unfinished');
+      if (Array.isArray(event.knowledge_references)) refs.push(...event.knowledge_references);
+      if (kind === 'answer' && typeof event.content === 'string') answer += event.content;
+      if (kind === 'complete') {
+        if (event.done !== true) throw Error('incomplete');
+        const grounded = refs.length > 0 && refs.every((r) => cfg.kbs.has(r.knowledge_base_id));
+        if (cfg.mode === 'trial')
+          return checkTrialAnswer(
+            answer,
+            refs,
+            searched &&
+              (cfg.excel
+                ? excelReferences(refs, cfg.kbs, cfg.pdf)
+                : grounded && refs.every((r) => r.knowledge_id === cfg.document)),
+            endpoint,
+            headers,
+            signal,
+            cfg,
+          );
+        return screenAnswer(answer, grounded);
+      }
+    }
+  }
+  throw Error('incomplete');
+}
+
+export function createApp(cfg) {
+  // 每次答复签发独立短链接。只在当前进程保存核准的文件对象，不接受任意文件名或文档编号。
+  const links = new Map();
+  function issueLink(entry) {
+    const id = randomUUID();
+    const until = Date.now() + 15 * 60000;
+    links.set(id, { entry, until });
+    const { model, kind, number } = entry;
+    return { id, model, kind, number, expiresAt: until };
+  }
+  const visitors = new Map(),
+    rates = new Map();
+  let active = 0,
+    today = '',
+    calls = 0;
+  let excelTurn = Promise.resolve();
+  const files = new Map([
+    ['/', ['index.html', 'text/html']],
+    ['/client.js', ['client.js', 'text/javascript']],
+    ['/style.css', ['style.css', 'text/css']],
+  ]);
+  const server = createServer({ requestTimeout: 10000, headersTimeout: 8000 }, async (req, res) => {
+    const trace = randomUUID();
+    const send = (status, body, type = 'application/json') => {
+      if (cfg.mode === 'trial' && status >= 400 && body.human) {
+        const text =
+          {
+            409: '这次咨询已过期或正在处理中，请稍后重新提问。',
+            429: '试用请求较多，请稍后再试。',
+            503: '试用服务暂时不可用，请稍后重试或与原销售人员核实。',
+          }[status] || '请求无效，请刷新页面后重新提问。';
+        body = { text, human: false, conversation: null };
+      }
+      res.writeHead(status, {
+        'Content-Type': type + '; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy':
+          "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'",
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Request-Id': trace,
+      });
+      res.end(type === 'application/json' ? JSON.stringify(body) : body);
+    };
+    try {
+      // 允许浏览器预检页面状态，也支持带来源参数的分享链接。询问接口仍只收 JSON POST。
+      const read = req.method === 'GET' || req.method === 'HEAD';
+      const path = req.url.split('?', 1)[0];
+      if (read && path === '/health') return send(200, { mode: cfg.mode });
+      if (read && path === '/info')
+        return send(200, {
+          mode: cfg.mode,
+          human: cfg.human,
+          phone: cfg.phone,
+          prices: cfg.excel || cfg.prices ? true : undefined,
+          excel: cfg.excel || undefined,
+          certificates: (cfg.pdf && !!cfg.originals) || undefined,
+        });
+      const route = read && cfg.pdf && cfg.originals &&
+        req.url.match(/^\/certificates\/([a-f0-9-]{36})\/(preview|download)$/u);
+      if (route) {
+        const link = links.get(route[1]);
+        const gone = () => send(404, '证书链接已失效，请回到小蓝重新查询。', 'text/plain');
+        if (!link || Date.now() >= link.until) return gone();
+        const { entry } = link;
+        const day = shanghaiDay();
+        if (day < entry.issued || day > entry.until) return gone();
+        let bytes;
+        try {
+          bytes = await entry.read();
+        } catch (error) {
+          if (error.code !== 'ENOENT') console.warn(JSON.stringify({ trace, reason: 'pdf_unavailable' }));
+          return gone();
+        }
+        if (!bytes) return gone();
+        const action = route[2] === 'preview' ? 'inline' : 'attachment';
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': action + '; filename="certificate-' + entry.number +
+            '.pdf"; filename*=UTF-8\'\'' + encodeURIComponent(entry.stem + '.pdf'),
+          'Content-Length': bytes.length,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Robots-Tag': 'noindex, noarchive',
+          'Referrer-Policy': 'no-referrer',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        });
+        return res.end(req.method === 'HEAD' ? undefined : bytes);
+      }
+      if (read && files.has(path)) {
+        const [name, type] = files.get(path);
+        return send(200, readFileSync(new URL('./web/' + name, import.meta.url)), type);
+      }
+      if (req.method !== 'POST' || req.url !== '/ask') return send(404, {});
+      if (!['live', 'preview', 'trial'].includes(cfg.mode)) return send(503, fallback());
+      if (req.headers.origin !== cfg.origin) return send(403, fallback());
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+        return send(415, fallback());
+      // 只有回环上游 Nginx 能连接，必须由它覆盖 X-Real-IP，不读取客户端提供的转发链。
+      const ip = req.headers['x-real-ip'] || req.socket.remoteAddress;
+      const now = Date.now();
+      const entry = rates.get(ip);
+      if (!entry || entry.until <= now) rates.set(ip, { count: 0, until: now + 60000 });
+      if (++rates.get(ip).count > cfg.perMinute)
+        return send(429, handoff('提问过于频繁，请稍后再试或联系人工。'));
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of req) {
+        length += chunk.length;
+        if (length > 4096) return send(413, fallback());
+        chunks.push(chunk);
+      }
+      let body;
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString());
+      } catch {
+        return send(400, fallback());
+      }
+      if (
+        !body ||
+        typeof body.text !== 'string' ||
+        !body.text.trim() ||
+        body.text.length > 400 ||
+        Object.keys(body).some((k) => !['text', 'conversation'].includes(k))
+      )
+        return send(400, fallback());
+      const query = body.text.trim();
+      const trial = cfg.mode === 'trial';
+      const previous = trial && body.conversation ? visitors.get(body.conversation) : null;
+      const previousTopic = previous?.until > now && !previous.busy ? previous.topic : '';
+      const direct = cfg.excel
+        ? excelReply(query)
+        : trial
+          ? trialReply(query, cfg.prices, previousTopic)
+          : directReply(query, cfg.catalog);
+      // 试用站只读虚构目录，不创建上游会话。没有实际接待路径时不承诺转接。
+      if (cfg.mode === 'preview') {
+        if (direct && !direct.human) return send(200, { ...direct, conversation: null });
+        const reason = direct
+          ? direct.text
+              .split(/请点|点「联系人工」|请联系人工|请通过微信/)[0]
+              .trim()
+              .replace(/[，、]$/u, '。')
+          : '试用资料中暂时没有这条信息。';
+        return send(200, {
+          text:
+            (reason || '这类问题需要人工核实。') + '\n请与原销售人员核实。试用页暂不提供在线转接。',
+          human: false,
+          conversation: null,
+        });
+      }
+      // 本地命中另一机型后，下一次云端问答不应沿用旧型号的上下文。
+      if (direct) {
+        visitors.delete(body.conversation);
+        return send(200, { ...direct, conversation: null });
+      }
+      const key = body.conversation ?? randomUUID();
+      const visitor = visitors.get(key);
+      if (body.conversation != null && (!visitor || visitor.until <= now))
+        return send(409, handoff('这次咨询已过期，请重新描述需求。'));
+      if (visitor?.busy) return send(409, fallback());
+      const day = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+      if (day !== today) {
+        today = day;
+        calls = 0;
+      }
+      if (trial && calls >= cfg.daily)
+        return send(429, {
+          text: '今日 AI 试用次数已用完，请明天再来。',
+          human: false,
+          conversation: null,
+        });
+      if (calls >= cfg.daily || active >= cfg.concurrent || (!visitor && visitors.size >= 2000))
+        return send(429, fallback());
+      const current = visitor || {};
+      current.until = now + 1200000;
+      current.busy = true;
+      visitors.set(key, current);
+      active++;
+      let release;
+      try {
+        // 同一工作簿的两个分析请求会争用临时表。只排一位，等待时间计入代理超时。
+        let upstream = cfg;
+        if (cfg.excel) {
+          const previousTurn = excelTurn;
+          excelTurn = new Promise((resolve) => {
+            release = resolve;
+          });
+          await previousTurn;
+          const remaining = cfg.timeout - (Date.now() - now);
+          if (res.destroyed || remaining < 5500 || calls >= cfg.daily) {
+            visitors.delete(key);
+            return send(429, fallback());
+          }
+          upstream = { ...cfg, timeout: remaining };
+        }
+        calls++;
+        // 短追问带上最近一次明确提问，仍需本轮重新检索并核验来源。
+        const followUp =
+          trial &&
+          current.topic &&
+          (/^(那|这|它|哪个|哪款|两款|重的|轻的|高配|低配|还有|能否|可以|支持|能不能)/u.test(
+            query,
+          ) ||
+            (cfg.pdf && /^(?:有|有没有)?(?:3C|CCC|证书|认证|有效期|无线电核准|下载证书|查看证书|证书原件|PDF|发我证书|把证书发给我)(?:吗|呢|多久|是多少)?[？?。]?$/iu.test(query)) ||
+            (cfg.excel &&
+              /^(多少钱|价格|差价|什么价|内存|硬盘|保修|显卡)(多少|多久|呢|是多少|怎么样|多大)?[？?。]?$/u.test(
+                query,
+              )));
+        let prompt = followUp
+          ? '上次问的是「' + current.topic + '」。这次请回答「' + query + '」'
+          : query;
+        // 两段表头中，单售显示器的金额位于代理价列。补充列名便于泛化的统计问题找到原表。
+        if (
+          cfg.excel &&
+          /电脑/u.test(query) &&
+          /多少款|几款|一共多少|总数|有多少种/u.test(query) &&
+          !/显示器|屏幕|面板|包含|含配件/u.test(query)
+        ) {
+          prompt += cfg.pdf
+            ? '（按商品编码去重，结合商品名称和配置描述排除单售显示器。价格单位为元。）'
+            : '（按商品表的编码去重统计电脑，尺寸列非空且价格为数字的行是电脑，不含单独的显示器。价格单位为元。）';
+        }
+        if (cfg.pdf && cfg.originals) {
+          upstream = { ...upstream, question: query, topic: followUp ? current.topic : '', issueLink };
+        }
+        const result = await weknora(upstream, current, prompt);
+        if (trial && !followUp && !result.human) current.topic = query;
+        if (result.human) visitors.delete(key);
+        return send(200, {
+          ...result,
+          human: !trial && result.human,
+          conversation: result.human ? null : key,
+        });
+      } catch (error) {
+        visitors.delete(key);
+        throw error;
+      } finally {
+        release?.();
+        current.busy = false;
+        active--;
+      }
+    } catch (error) {
+      const reason = /^(upstream_\d+|incomplete|no_session|unfinished|stream_limit|not_sse)$/.test(
+        error.message,
+      )
+        ? error.message
+        : error.name;
+      console.warn(JSON.stringify({ trace, reason }));
+      if (!res.headersSent)
+        send(error.message === 'upstream_429' ? 429 : 503, { ...fallback(), conversation: null });
+    }
+  });
+  const sweep = setInterval(() => {
+    for (const map of [visitors, rates, links])
+      for (const [k, v] of map) if (v.until <= Date.now() && !v.busy) map.delete(k);
+  }, 60000);
+  sweep.unref();
+  server.on('close', () => clearInterval(sweep));
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const env = process.env;
+  const catalog = ['live', 'preview'].includes(env.MODE)
+    ? JSON.parse(readFileSync(new URL('./published/catalog.json', import.meta.url), 'utf8'))
+    : null;
+  const cfg = settings(env, catalog);
+  if (cfg.pdf) cfg.originals = publicOriginals(new URL('./published/approved-pdfs/', import.meta.url));
+  if (cfg.mode === 'trial' && !cfg.excel) {
+    // 旧试用包不含报价表，继续转销售。文件损坏时阻止新版本启动，避免误报。
+    try {
+      const raw = readFileSync(new URL('./published/retail.json', import.meta.url), 'utf8');
+      cfg.prices = publicPrices(JSON.parse(raw));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  createApp(cfg).listen(8088, env.CONTAINER === 'yes' ? '0.0.0.0' : '127.0.0.1');
+}

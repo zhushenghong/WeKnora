@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="theme-color" content="#216bff">
+  <title>蓝峰晟图智能客服 · 客服小蓝</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/client.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="ceramic" cx=".37" cy=".23" r=".83">
+      <stop stop-color="#fff"/><stop offset=".45" stop-color="#fafcff"/><stop offset=".75" stop-color="#dbecff"/><stop offset=".93" stop-color="#aacbf8"/><stop offset="1" stop-color="#79a3ee"/>
+    </radialGradient>
+    <linearGradient id="cobalt" x1=".22" y1="0" x2=".77" y2=".96">
+      <stop stop-color="#57d5ff"/><stop offset=".37" stop-color="#2486ff"/><stop offset=".75" stop-color="#1451ee"/><stop offset="1" stop-color="#1931ab"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".4" y1="0" x2=".7" y2="1">
+      <stop stop-color="#4064ab"/><stop offset=".42" stop-color="#163774"/><stop offset="1" stop-color="#111f53"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#f4ffff"/><stop offset=".53" stop-color="#65f6ff"/><stop offset="1" stop-color="#24cdff"/>
+    </linearGradient>
+    <radialGradient id="gold" cx=".31" cy=".2" r=".82">
+      <stop stop-color="#fffad3"/><stop offset=".36" stop-color="#ffeb82"/><stop offset=".7" stop-color="#ffce30"/><stop offset="1" stop-color="#fd9b14"/>
+    </radialGradient>
+    <linearGradient id="lid" x1=".17" y1="0" x2=".8" y2="1">
+      <stop stop-color="#79c7ff"/><stop offset=".53" stop-color="#4293ff"/><stop offset="1" stop-color="#2359ee"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#4185de" stop-opacity=".45"/><stop offset="1" stop-color="#3a9aff" stop-opacity="0"/>
+    </radialGradient>
+    <g id="spark">
+      <path fill="url(#gold)" d="M0-22Q3-5 18-2Q23 0 18 2Q3 6 1 21Q0 26-2 20Q-5 5-18 2Q-24 0-18-2Q-4-6-2-21Q0-26 0-22Z"/>
+      <path fill="#fff7c8" d="M-14 0Q-3-1 0-15Q-6-2-14 0"/>
+    </g>
+    <g id="bot-head">
+      <path fill="none" stroke="#1444d3" stroke-width="13" d="M93 107C91 5 285 1 287 108"/>
+      <path fill="none" stroke="url(#cobalt)" stroke-width="11" d="M93 104C93 2 282 2 287 105"/>
+      <path fill="none" stroke="#9cedff" stroke-width="2.3" d="M107 63Q134 20 209 27" stroke-linecap="round"/>
+      <rect x="77" y="89" width="227" height="70" rx="31" fill="#1c47c7"/>
+      <path fill="url(#ceramic)" stroke="#e1f6ff" stroke-width="1.5" d="M95 110C95 55 132 34 191 34S285 57 285 110C285 164 254 185 190 185S95 162 95 110Z"/>
+      <path fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" d="M117 74Q131 49 167 45"/>
+      <path d="M112 114Q112 68 188 68Q268 68 268 114Q268 165 190 165Q112 165 112 114Z" fill="#a8c7f0"/>
+      <path d="M115 116Q115 73 189 73Q265 73 265 116Q265 161 190 161Q115 161 115 116Z" fill="url(#glass)" stroke="#f3fdff" stroke-width="2"/>
+      <path fill="#a3d8ff" opacity=".22" d="M124 111C124 85 164 76 196 79C221 81 188 89 169 93Q143 99 124 111Z"/>
+      <g class="eyes" fill="url(#ice)">
+        <rect x="152" y="100" width="15" height="28" rx="7.5"/><rect x="213" y="100" width="15" height="28" rx="7.5"/>
+      </g>
+      <g fill="#ff98ad"><ellipse cx="142" cy="130" rx="9" ry="4"/><ellipse cx="238" cy="130" rx="9" ry="4"/></g>
+      <path d="M178 131Q189 146 202 131" fill="none" stroke="#80f6ff" stroke-width="5" stroke-linecap="round"/>
+      <g id="earset">
+        <rect x="78" y="88" width="29" height="68" rx="14.5" fill="url(#cobalt)"/>
+        <rect x="74" y="94" width="20" height="53" rx="10" fill="#76cfff"/>
+        <rect x="73" y="97" width="17" height="49" rx="8.5" fill="url(#cobalt)"/>
+        <path d="M79 106V126" stroke="#90ebff" stroke-linecap="round" stroke-width="3.5"/>
+      </g>
+      <use href="#earset" transform="translate(380) scale(-1 1)"/>
+      <path d="M91 146Q91 172 147 168" stroke="#1644bd" stroke-width="6.5" fill="none"/>
+      <path d="M91 144Q91 170 147 166" stroke="#589eff" stroke-width="2" fill="none"/>
+      <rect x="133" y="159" width="29" height="16" rx="8" fill="url(#cobalt)" transform="rotate(6 148 167)"/>
+    </g>
+  </defs>
+  <symbol id="peaks" viewBox="0 0 48 34">
+    <path d="M1 30 16 4q2-4 4 0l4 7-12 21H3q-3 0-2-2Zm16 2L31 8q2-4 4 0l13 23q1 1-1 1H37l-4-7-4 7Z"/>
+  </symbol>
+  <symbol id="office" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 19h20M9 8h6"/></symbol>
+  <symbol id="compare" viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4M3 7l3 3M21 17l-3-3"/></symbol>
+  <symbol id="service" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="stock" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5m-9 5L3 7m9 5v10M8 5l9 5"/></symbol>
+  <symbol id="game" viewBox="0 0 24 24"><path d="M9 6H7c-3 0-4 5-5 10-.6 4 2 5 5 2l2-2h6l2 2c3 3 5.6 2 5-2-1-5-2-10-5-10Z"/><path d="M6 11h4M8 9v4m7-1h.2M18 10h.2"/></symbol>
+  <symbol id="receipt" viewBox="0 0 24 24"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2ZM9 8h6m-6 4h4"/></symbol>
+  <symbol id="video" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="13" rx="3"/><path d="m16 10 6-3v11l-6-3"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M3 12h12a5 5 0 0 1 0 10H9M3 12l6 6m-6-6 6-6" transform="translate(0 -2)"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 18 12-12M7 6h11v11"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></symbol>
+</svg>
+<div class="sky" aria-hidden="true">
+  <svg class="scenery" viewBox="0 0 1440 490" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="alps" x2="0" y2="1">
+      <stop stop-color="#b2edff"/><stop offset=".36" stop-color="#73c4ff"/><stop offset="1" stop-color="#3687fa"/>
+    </linearGradient>
+    <linearGradient id="shade" x1=".2" y1="0" x2=".95" y2=".6">
+      <stop stop-color="#3285ff"/><stop offset="1" stop-color="#8edbff"/>
+    </linearGradient>
+    <linearGradient id="snow" x1=".55" y1="0" x2=".3" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#bcf3ff"/>
+    </linearGradient>
+    <linearGradient id="mist" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#c4edff"/><stop offset=".4" stop-color="#e1f5ff"/><stop offset="1" stop-color="#ecf7ff"/>
+    </linearGradient>
+    <linearGradient id="clouds" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset=".65" stop-color="#e3f6ff"/><stop offset="1" stop-color="#eaf6ff"/>
+    </linearGradient>
+    <linearGradient id="haze" x2="0" y2="1">
+      <stop stop-color="#eaf6ff" stop-opacity="0"/><stop offset="1" stop-color="#eaf6ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="#9adfff" opacity=".5" d="M0 102 69 51 125 100 163 70 229 133 260 108 344 196 392 172 489 248H927L1088 150 1142 180 1260 86 1319 129 1395 62 1440 100V490H0Z"/>
+  <path fill="url(#alps)" d="M0 183 66 124 94 135 187 21Q193 13 200 22L222 52 240 58 324 161 348 147 515 322H0Z"/>
+  <path fill="url(#shade)" d="M194 17 167 99 137 132 101 206 26 251 0 231V182L66 124 94 135 187 21Z"/>
+  <path fill="url(#snow)" d="m96 132 91-111q6-8 13 1l22 30 18 6 55 68-55-32 25 36-59-47-3 28-13-16-29 32 6-31-24 19 5-18Z"/>
+  <path fill="#9cdfff" d="m194 17-20 79-13 31 6-31-24 19 5-18-52 35 91-111Z"/>
+  <path fill="#257af6" opacity=".38" d="m0 116 74 73 33 2 43 31 49 7 105 68H0Z"/>
+  <path fill="url(#alps)" d="M909 314 1121 122 1168 145 1236 61 1251 55 1282 15Q1289 7 1296 17L1397 130 1440 112V314Z"/>
+  <path fill="url(#shade)" d="M1001 283 1121 122 1168 145 1236 61 1251 55 1289 11 1267 81 1274 120 1241 106 1221 182 1198 200 1186 239Z"/>
+  <path fill="url(#snow)" d="m1181 129 55-68 15-6 31-40q7-8 14 2l88 100-42-25 12 24-48-39 13 42-48-46-26 45 5-32-43 42 4-14Z"/>
+  <path fill="#aae8ff" d="m1181 129 55-68 15-6 31-40 7-4-18 62-26 45 5-32-43 42 4-14Z"/>
+  <path fill="#509dfd" d="m1276 212 62-46 37-6 65-65v208Z"/>
+  <path fill="#ceefff" opacity=".64" d="M0 193Q94 156 160 232Q205 190 267 224Q321 170 395 238Q448 183 545 249Q572 207 641 235Q717 202 780 247Q844 193 925 243Q1016 169 1071 208Q1146 147 1185 206Q1241 158 1299 200Q1370 140 1440 158V490H0Z"/>
+  <path fill="url(#mist)" d="M0 159Q53 152 83 199Q147 173 199 248Q271 213 309 256Q385 208 462 266Q524 236 576 262Q638 241 700 269Q771 246 815 271Q889 238 954 266Q1031 203 1091 249Q1133 202 1194 237Q1224 178 1311 201Q1344 148 1440 143V490H0Z"/>
+  <path fill="url(#clouds)" d="M0 215Q64 201 105 277Q155 257 195 311Q265 298 304 356L527 402H927L1145 357Q1176 291 1261 310Q1311 246 1359 267Q1374 211 1440 202V490H0Z"/>
+  <path fill="url(#haze)" d="M0 306H1440V490H0Z"/>
+</svg>
+</div>
+<div id="shell">
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 48 34"><use href="#peaks" fill="currentColor"/></svg>
+      <strong>蓝峰晟图智能客服</strong>
+      <small id="badge">连接中</small>
+    </div>
+    <div class="actions">
+      <button id="reset" hidden aria-label="重新咨询">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3V11Z"/><path d="M12 8v7m-3.5-3.5h7"/></svg>
+        <span>重新咨询</span>
+      </button>
+      <button id="contact" hidden aria-label="联系人工">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 14v-3a9 9 0 0 1 18 0v6q0 4-7 4M3 11h4v7H5q-2 0-2-2Zm18 0h-4v6h4"/></svg>
+        <span>联系人工</span>
+      </button>
+      <button id="about" aria-label="服务说明" aria-haspopup="dialog">
+        <svg class="icon" aria-hidden="true"><use href="#info"/></svg><span>服务说明</span>
+      </button>
+    </div>
+  </header>
+  <main id="content">
+    <section id="intro" aria-labelledby="greeting">
+      <svg class="xiaolan" viewBox="0 0 380 282" role="img" aria-label="戴着蓝色耳麦，坐在笔记本电脑前招手的客服小蓝">
+
+  <ellipse cx="190" cy="264" rx="159" ry="15" fill="url(#shadow)"/>
+  <use href="#spark" transform="translate(44 115) rotate(12) scale(.76)"/>
+  <use href="#spark" transform="translate(314 53) rotate(11) scale(.92)"/>
+  <use href="#spark" transform="translate(341 75) scale(.4)"/>
+  <path d="M66 63L50 50M82 50L76 34M55 79L37 75" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <path d="M105 245Q97 203 142 173L243 171Q282 196 275 244Z" fill="url(#ceramic)"/>
+  <ellipse cx="101" cy="225" rx="28" ry="36" transform="rotate(28 101 225)" fill="url(#ceramic)"/>
+  <path d="M244 204Q274 228 307 187" stroke="#1539bd" stroke-width="32" fill="none" stroke-linecap="round"/>
+  <path d="M244 201Q274 225 307 184" stroke="url(#cobalt)" stroke-width="29" fill="none" stroke-linecap="round"/>
+  <g class="wave">
+    <g transform="rotate(25 313 174)">
+      <rect x="293" y="177" width="42" height="25" rx="12" fill="url(#cobalt)"/>
+      <path d="M294 177Q278 169 276 152C275 143 284 139 291 151L289 128C289 116 301 115 304 127L305 140V117C306 105 320 106 320 117V139L324 122C327 110 339 115 338 125L335 143Q343 128 349 134C354 142 344 168 336 176C323 188 307 187 294 177Z" fill="url(#ceramic)" stroke="#c8e6ff" stroke-width="1.4"/>
+      <path d="M289 151Q307 154 304 169" stroke="#b0cff9" fill="none" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+    <path d="M357 116Q366 125 365 139M369 108Q376 116 376 123" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(-5 190 115)">
+    <path stroke="#154ed5" stroke-width="6" d="M190 33V19"/>
+    <circle cx="190" cy="15" r="12" fill="url(#gold)" stroke="#fff5bd" stroke-width="1.5"/>
+    <use href="#bot-head"/>
+  </g>
+  <path d="M100 189H280Q292 189 289 202L278 256H102L90 201Q87 189 100 189" fill="#1b50d7"/>
+  <path fill="url(#lid)" stroke="#cceaff" stroke-width="2" d="M98 188H282Q292 188 289 199L277 252H103L91 199Q88 188 98 188Z"/>
+  <path d="M96 191H200L122 249H105L93 197Z" fill="#fff" opacity=".075"/>
+  <use href="#peaks" x="170" y="206" width="40" height="29" fill="#fff"/>
+  <rect x="70" y="252" width="240" height="13" rx="6.5" fill="url(#cobalt)"/>
+  <rect x="70" y="251" width="240" height="6" rx="3" fill="#bfe4ff"/>
+  <rect x="162" y="251" width="56" height="5" rx="2.5" fill="#6ca3f9"/>
+</svg>
+      <h1 id="greeting">你好，我是<span>客服小蓝<svg viewBox="0 0 188 16" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M3 12Q73-6 182 5Q192 7 182 10Q92 5 10 16Q1 16 3 12Z" fill="#ffca33"/>
+      </svg></span>！</h1>
+      <p>选电脑、比配置、问售后，尽管问我吧！</p>
+    </section>
+    <section id="chat" aria-live="polite" aria-label="咨询记录" role="log"></section>
+  </main>
+  <footer>
+    <section id="faq" aria-labelledby="faq-title" hidden>
+      <div class="section-title">
+        <h2 id="faq-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 2Q11 0 12 2L14.5 8 21 10Q23 11 21 12L14.5 14.5 12 21Q11 23 10 21L7.5 14.5 1 12Q-1 11 1 10L7.5 8Z"/><path fill="#ffb31b" d="M19 0 20.5 3 24 4.5 20.5 6 19 9 17.5 6 14 4.5 17.5 3Z"/></svg>常见问题</h2>
+        <button id="more" aria-controls="choices">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-5L3 9m0-5v5h5M4 13a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/></svg>换一组
+        </button>
+      </div>
+      <div id="choices" aria-live="polite"></div>
+      <template id="choice-template">
+        <button class="choice">
+          <span class="topic"><svg class="icon" aria-hidden="true"><use/></svg></span>
+          <span class="label"></span>
+          <svg class="icon arrow" aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+      </template>
+    </section>
+    <form id="form" hidden>
+      <input id="question" autocomplete="off" maxlength="400" enterkeyhint="send" placeholder="问小蓝，选购或售后都可以…" aria-label="咨询问题" required>
+      <button id="send" aria-label="发送" type="submit" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.5 2.7a1.1 1.1 0 0 0-1.2-.2L2.8 10c-1.2.5-1.1 2.1.1 2.5l6 2 7.2-7.1a.45.45 0 0 1 .65.62L10 15.6l2 5.8c.4 1.1 2 1.2 2.5 0l7.3-17.5a1.1 1.1 0 0 0-.3-1.2Z"/></svg>
+      </button>
+    </form>
+    <small id="privacy">请勿输入个人信息或订单资料。</small>
+  </footer>
+</div>
+<dialog id="help" aria-labelledby="help-title">
+  <h2 id="help-title">联系人工</h2><p id="tip"></p>
+  <a id="weixin" hidden>打开微信客服</a><a id="phone" hidden></a>
+  <button id="close">返回咨询</button>
+</dialog>
+<dialog id="details" aria-labelledby="details-title">
+  <h2 id="details-title">蓝峰晟图智能客服</h2>
+  <p id="note">小蓝可以帮你选电脑、比较配置，解答开票、质保和退换货问题。</p>
+  <p id="data-note">请勿提供姓名、手机号、订单号或其他个人信息。</p>
+  <form method="dialog"><button>知道了</button></form>
+</dialog>
+<template id="certificate-template">
+  <section class="certificate" aria-label="证书原件">
+    <div class="pdf-heading">
+      <span class="pdf-icon" aria-hidden="true">PDF</span>
+      <div><strong></strong><span class="serial"></span></div>
+    </div>
+    <div class="pdf-actions">
+      <a class="preview" target="_blank" rel="noopener noreferrer">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>在线预览
+      </a>
+      <a class="download" download>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>下载证书
+      </a>
+    </div>
+    <small>链接 15 分钟内有效，过期后请重新查询</small>
+  </section>
+</template>
+<template id="avatar">
+  <span class="avatar" aria-hidden="true"><svg viewBox="58 0 264 202"><use href="#bot-head"/></svg></span>
+</template>
+</body>
+</html>

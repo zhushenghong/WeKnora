@@ -1,0 +1,23 @@
+蓝峰晟图智能客服
+
+在 deploy/weknora-customer 目录执行命令。这里的 Compose 使用固定版本镜像，部署前请检查端口、卷名和项目名。不要将 .env、管理员登录资料、原始表格、证书或发布目录放入版本库或网站根目录。
+
+首次搭建
+1. 准备 Docker Compose、OpenSSL 与 HTTPS 域名。执行 sh start.sh --check 初始化 .env，填写管理邮箱，核对 SITE_ORIGIN。执行 sh start.sh 启动独立实例。妥善备份 .env、配置和数据卷。
+2. 在管理电脑运行 ssh -N -L 127.0.0.1:18680:127.0.0.1:18680 用户@主机，通过 http://127.0.0.1:18680 注册管理员。完成后设置 DISABLE_REGISTRATION=true，重新执行 sh start.sh，并验证已关闭注册。管理端只供本机或 SSH 隧道使用。
+3. 后台配置云端对话、向量和重排模型，使用 PostgreSQL 混合检索。创建单独的公开文档库，仅上传一份有效商品表和审核过的证书。先检查隐藏行及所有工作表。扫描件须先识别文字，PDF 解析器选 markitdown，检查切片是否包含完整型号、规格、编号和日期。
+4. 快速问答智能体只选择这个库，启用引用与数据分析，关闭联网、上传、外部工具。使用《公开商品与证书客服指令.txt》。创建页面嵌入渠道，仅允许客服域名。将渠道 ID、发布令牌和唯一知识库 ID 分别写入 .env 中的 CHANNEL_ID、EMBED_TOKEN、PUBLIC_KBS。设置 MODE=excel_pdf，清空 TRIAL_DOCUMENT_ID、HUMAN_URL 和 BACKUP_PHONE。网页试用只提示找原销售人员。
+
+商品和证书
+工作簿可按商品编码、商品名称、配置描述、价格（元）、备注、认证型号六列维护，明确电源瓦数。旧表的一体机行须以 AIO 开头，第二列为十位编码，第三列开头是完整系列型号，第四列用斜杠分隔配置并写明电源适配器瓦数。替换表格后复测准确价格、同系列不同配置和库存引导。
+如需发放原件，将审核后的 PDF 和 index.json 放在 published/approved-pdfs/。清单是 JSON 数组，每条含 model、kind、number、issued、until、watts、sha256。日期用 YYYY-MM-DD，编号用字符串，功率用整数数组。kind 取 3C认证 或 无线电型号核准。同型号同类别仅保留一份有效证书。原件命名为 型号_类别_编号.pdf，知识库检索副本可在扩展名前加 _OCR。只上传一个版本。原件变更后重新核对清单和哈希，再重建 customer。
+无清单时只回答问题。提供原件要求本轮能核对商品行、所引用的证书正文和答复。临时链接有效 15 分钟，重启网关后失效。证载日期不能代替发证机构的实时状态。
+
+上线和回退
+先备份现有配置、渠道设置、资料和网关。执行 sh start.sh --check，再执行 sh start.sh --customer。参考 kf.nginx.conf.example 单独配置客服虚拟主机、证书路径、维护页与证书路由，执行 nginx -t 通过后平滑加载。不要代理管理端和整个文件目录。
+检查 /info 的 excel 和 certificates 标志，实测价格、有效证书预览与下载、功率不符和库存问题。回退时恢复原配置、原渠道、文件及 Nginx 配置，重新检查后只重建 customer。
+
+本地验证
+node --test tests/*.test.mjs
+python3 -B -m unittest discover -s tests
+样表内为虚构数据，仅供 materials.py 的 --demo 模式验证。直接上传公开表的模式无需运行价格转换脚本。
