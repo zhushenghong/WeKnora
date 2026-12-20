@@ -3,8 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
-  answerOriginals, certificateFollowUp, certificateTopic, productTopic, publicOriginals, seriesModel, seriesReply,
+  certificateClarification, certificateFollowUp, certificateTopic, hasPower, isProductSupplement, namesCertificateProduct,
+  productTopic, publicOriginals, refersToLastFile, resolveCertificate, seriesModel,
 } from './certificates.mjs';
+import { splitCertificateAnswer } from './certificate-intent.mjs';
 import {
   directReply,
   excelReply,
@@ -174,11 +176,17 @@ function excelReferences(refs, kbs, pdf) {
 
 async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signal, cfg) {
   const { excel, pdf } = cfg;
+  const parsed = pdf ? splitCertificateAnswer(answer) : { text: answer };
+  if (parsed.invalid) return { text: '请再确认完整型号和所需证书类别，我会重新核对。', human: false };
+  if (!refs.length && cfg.originals && parsed.intent?.action === 'clarify') {
+    const { ask, pending } = certificateClarification(cfg.question, cfg.topic, parsed.intent);
+    return { text: ask, pending, human: false };
+  }
   // 引用由多个流式片段拼成，必须整条核验后再去除文件名和内部编号。
   let verified = searched && refs.length > 0;
   const missing = new Set();
   const cited = new Set();
-  const plain = answer.replace(
+  const plain = parsed.text.replace(
     /<kb\s+doc="([^"<>]*)"\s+chunk_id="([\w-]+)"(?:\s+kb_id="([\w-]*)")?\s*\/>/gu,
     (_, file, chunk, kb = '') => {
       if (excel && chunk.startsWith('analysis_')) {
@@ -243,14 +251,13 @@ async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signa
   if (pdf && !result.human && cfg.originals) {
     if (/已过期|失效|撤销|暂停|吊销|注销/u.test(result.text)) return result;
     const day = shanghaiDay();
-    const series = seriesReply(cfg.originals, refs, cfg.question, day, cfg.topic);
-    if (series) {
-      const summary = screenExcelAnswer(series.text, trusted, trialUnknown, pdfTexts);
-      if (!summary.human) return { ...summary, attachments: series.entries.map(cfg.issueLink) };
+    const certificate = resolveCertificate(cfg.originals, refs, cited, result.text,
+      cfg.question, day, cfg.topic, parsed.intent, cfg.resend);
+    if (certificate?.ask) return { text: certificate.ask, human: false, pending: certificate.pending };
+    if (certificate?.entries) {
+      const summary = screenExcelAnswer(certificate.text, trusted, trialUnknown, pdfTexts);
+      if (!summary.human) return { ...summary, attachments: certificate.entries.map(cfg.issueLink) };
     }
-    const entries = answerOriginals(cfg.originals, refs, cited, result.text,
-      cfg.question, day, cfg.topic);
-    if (entries.length) result.attachments = entries.map(cfg.issueLink);
   }
   return result;
 }
@@ -484,7 +491,7 @@ export function createApp(cfg) {
         Object.keys(body).some((k) => !['text', 'conversation'].includes(k))
       )
         return send(400, fallback());
-      const query = body.text.trim();
+      let query = body.text.trim();
       const trial = cfg.mode === 'trial';
       const previous = trial && body.conversation ? visitors.get(body.conversation) : null;
       const previousTopic = previous?.until > now && !previous.busy ? previous.topic : '';
@@ -555,15 +562,22 @@ export function createApp(cfg) {
           upstream = { ...cfg, timeout: remaining };
         }
         calls++;
+        // 只在紧接的补充回答中沿用待查类别，不继承之前缺失或冲突的商品。
+        if (current.pending && cfg.originals && isProductSupplement(cfg.originals, query))
+          query += ' 的' + current.pending;
         // 短追问带上最近一次明确提问，仍需本轮重新检索并核验来源。
-        const certificateTurn = cfg.pdf && certificateFollowUp(query, current.certificateTopic || current.topic);
+        const resend = cfg.pdf && current.certificateTopic && refersToLastFile(query)
+          ? current.lastNumbers : undefined;
+        const certificateTurn = resend || (cfg.pdf && certificateFollowUp(query, current.certificateTopic || current.topic));
         const followUp =
           trial &&
           current.topic &&
+          !(cfg.pdf && cfg.originals && namesCertificateProduct(cfg.originals, query)) &&
           (/^(那|这|它|哪个|哪款|两款|重的|轻的|高配|低配|还有|能否|可以|支持|能不能)/u.test(
             query,
           ) ||
             certificateTurn ||
+            (cfg.pdf && current.certificateTopic && hasPower(query)) ||
             (cfg.excel &&
               /^(多少钱|价格|差价|什么价|内存|硬盘|保修|显卡)(多少|多久|呢|是多少|怎么样|多大)?[？?。]?$/u.test(
                 query,
@@ -584,16 +598,21 @@ export function createApp(cfg) {
             : '（按商品表的编码去重统计电脑，尺寸列非空且价格为数字的行是电脑，不含单独的显示器。价格单位为元。）';
         }
         if (cfg.pdf && cfg.originals) {
-          upstream = { ...upstream, question: query, topic: followUp ? topic : '', issueLink };
-          if (seriesModel(cfg.originals, query, upstream.topic)) {
-            prompt += '（查询该系列公开证书原文，逐份引用对应证书编号和规格。仅说明证载范围，无需补充商品编码。）';
+          upstream = { ...upstream, question: query, topic: followUp ? topic : '', issueLink, resend };
+          const model = seriesModel(cfg.originals, query, upstream.topic);
+          if (model) {
+            prompt += '（查询' + model + '系列公开证书原文，逐份引用对应证书编号和规格。仅说明证载范围，无需补充商品编码。）';
           }
         }
-        const result = await weknora(upstream, current, prompt);
-        if (trial && !followUp && !result.human) current.topic = query;
+        const { pending, ...result } = await weknora(upstream, current, prompt);
+        current.pending = pending;
+        if (trial && !result.human && !followUp) current.topic = query;
         if (cfg.pdf && followUp) current.topic = productTopic(current.topic, query);
-        if (cfg.pdf) current.certificateTopic = result.attachments?.length
-          ? certificateTopic(current.topic, result.attachments) : '';
+        if (cfg.pdf) {
+          current.lastNumbers = result.attachments?.map(entry => entry.number);
+          current.certificateTopic = current.lastNumbers?.length
+            ? certificateTopic(current.topic, result.attachments) : '';
+        }
         if (result.human) visitors.delete(key);
         return send(200, {
           ...result,

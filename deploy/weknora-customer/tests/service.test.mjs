@@ -540,6 +540,100 @@ test('关闭智能咨询时保留人工联系路径，且不调用上游', async
   assert.equal(seen.length, 0);
 });
 
+function withIntent(answer, fields = {}) {
+  const intent = { action: 'attach', kind: '3C', model: '测试27-ABC', sku: '', watts: null, ...fields };
+  return 'CERT_INTENT ' + JSON.stringify(intent) + '\n' + answer;
+}
+
+test('同一次问答提取意图，只下发核实过的类别，意图异常或条件冲突时追问', async (t) => {
+  const entries = [
+    { kind: '3C认证', number: '2025123412341234', watts: [135, 170] },
+    { kind: '无线电型号核准', number: '2025-1234', watts: [] },
+  ].map(e => ({ ...e, model: '测试27-ABC', issued: '2020-01-01', until: '2099-12-31',
+    stem: '测试27-ABC_' + e.kind + '_' + e.number }));
+  const refs = entries.map((e, i) => ({ knowledge_base_id: 'kb1', knowledge_id: 'doc' + i, id: 'c' + i,
+    knowledge_filename: e.stem + '.pdf', content: '测试27-ABC 证书编号 ' + e.number }));
+  let answer;
+  let evidence = refs;
+  const { request, cfg, prompts } = await harness(t, 'excel_pdf', () => ({ refs: evidence, answer }));
+  cfg.originals = entries;
+  async function ask(text, response, conversation) {
+    answer = response;
+    const [status, data] = await request({ text, conversation });
+    assert.equal(status, 200);
+    assert.doesNotMatch(JSON.stringify(data), /CERT_INTENT|action|watts":null|秘密标记/);
+    return data;
+  }
+  const q = '09:17 客户采购20台 **测试27-ABC**，不要3C，只要无线电核准';
+  const radio = withIntent('只列无线电核准证。', { kind: 'SRRC' });
+  const first = await ask(q, radio);
+  assert.deepEqual(first.attachments?.map(e => e.number), ['2025-1234']);
+  assert.equal(prompts.length, 1);
+  const next = await ask('刚才那份再传一次呗', radio, first.conversation);
+  assert.deepEqual(next.attachments?.map(e => e.number), ['2025-1234']);
+  const indirect = '刚才那份没收到，麻烦再给一遍';
+  assert.equal((await ask(indirect, radio)).attachments, undefined);
+  const resent = await ask(indirect, radio, first.conversation);
+  assert.deepEqual(resent.attachments?.map(e => e.number), ['2025-1234']);
+  assert.notEqual(resent.attachments[0].id, next.attachments[0].id);
+  assert.match(prompts.at(-1), /无线电/);
+  for (const message of ['刚才那份发票没收到', '那份不用给了', '刚才那份换成另一款', '上一份价格多少']) {
+    const initial = await ask(q, radio);
+    assert.equal((await ask(message, radio, initial.conversation)).attachments, undefined, message);
+  }
+  const plain = '测试27-ABC 的3C证书';
+  const send = withIntent('已查到。');
+  const startRadio = await ask(q, radio);
+  assert.equal((await ask(indirect, send, startRadio.conversation)).attachments, undefined);
+  const noFile = await ask(plain, withIntent('仅编号。', { action: 'text' }));
+  assert.equal((await ask(indirect, send, noFile.conversation)).attachments, undefined);
+  evidence = [];
+  const missing = await ask('想下载3C证书', withIntent('秘密标记', { action: 'clarify', model: '' }));
+  assert.match(missing.text, /型号/);
+  assert.equal(missing.attachments, undefined);
+  assert.ok(missing.conversation);
+  evidence = refs;
+  const completed = await ask('测试 27-ABC', send, missing.conversation);
+  assert.deepEqual(completed.attachments?.map(e => e.number), ['2025123412341234']);
+  assert.match(prompts.at(-1), /3C/);
+  const repeat = await ask('麻烦再发一下', send, completed.conversation);
+  assert.deepEqual(repeat.attachments?.map(e => e.number), ['2025123412341234']);
+  const preferred = await ask('测试27-ABC 不要3C证书，只要无线电核准证书', radio);
+  assert.deepEqual(preferred.attachments?.map(e => e.number), ['2025-1234']);
+  const malformed = await ask(plain, send.replace('"action"', '"action":"text","action"'));
+  assert.equal(malformed.attachments, undefined);
+  for (const [text, response] of [
+    [q, send], [q, withIntent('两份。', { kind: 'ALL' })],
+    [plain, withIntent('型号冲突', { model: '测试24-ABC' })],
+    [plain, withIntent('错误编码', { sku: 'F0000001CD' })],
+    [plain, withIntent('功率冲突', { watts: 170 })],
+    [plain, withIntent('请补充型号。', { action: 'clarify' })],
+    [plain, withIntent('不合规', { path: '秘密标记' })],
+    [plain, 'CERT_INTENT {秘密标记}\n不合规'], [plain, send + '\n' + send],
+    [plain, '无结构信息'], ['测试27-ABC 和测试24-DEF 的 3C 证书', send],
+    ['小新24-ILL 3C证书', send], ['测试27-ABC 价格', send],
+  ]) {
+    const r = await ask(text, response);
+    assert.equal(r.attachments, undefined, text);
+    assert.match(r.text, /请|哪|确认/, text);
+  }
+  for (const phrase of ['只告诉我编号', '不发附件', '禁止发送文件', 'PDF别发']) {
+    assert.equal((await ask(plain + '，' + phrase, send)).attachments, undefined, phrase);
+  }
+  const textOnly = await ask(plain, withIntent('仅说明编号。', { action: 'text' }));
+  assert.equal(textOnly.attachments, undefined);
+  assert.equal(textOnly.text, '仅说明编号。');
+  assert.equal((await ask('电脑价格', '参考价 5000 元。')).text, '参考价 5000 元。');
+  for (const power of ['二百三十瓦', '230.0W', '230 Watts', '0.23kW']) {
+    const start = await ask(plain, send);
+    const conflict = await ask('那' + power + '呢', send, start.conversation);
+    assert.equal(conflict.attachments, undefined);
+    assert.match(conflict.text, /功率|电源/);
+    const later = await ask('发我 PDF', send, start.conversation);
+    assert.equal(later.attachments, undefined, power);
+  }
+});
+
 test('只有回答实际引用且适配的公开原件能预览和下载，知识库编号和 OCR 副本不对客', async (t) => {
   const { createHash } = await import('node:crypto');
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
@@ -565,9 +659,10 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   const sheet = { knowledge_id: 'doc1', id: 'c1', knowledge_base_id: 'kb1', knowledge_filename: '报价.xlsx', content: table };
   const pdf = { knowledge_id: 'doc2', id: 'c2', knowledge_base_id: 'kb1',
     knowledge_filename: name + '_OCR.pdf', content: '测试 27-ABC 证书编号：' + number };
-  const answer = 'F0J20018CD 证书编号 ' + number + '。<kb doc="' + pdf.knowledge_filename + '" chunk_id="c2" kb_id="kb1" />';
+  const answer = withIntent('F0J20018CD 证书编号 ' + number + '。<kb doc="' + pdf.knowledge_filename + '" chunk_id="c2" kb_id="kb1" />',
+    { model: '', sku: 'F0J20018CD' });
   let fixture = { refs: [sheet, pdf], answer };
-  const { base, request, cfg } = await harness(t, 'excel_pdf', () => fixture);
+  const { base, request, cfg, prompts } = await harness(t, 'excel_pdf', () => fixture);
   const ask = async (text = 'F0J20018CD 有3C证书吗？') => (await request({ text }))[1];
   assert.equal((await ask()).attachments, undefined);
   const { publicOriginals } = await import('../certificates.mjs');
@@ -577,6 +672,15 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   assert.doesNotMatch(JSON.stringify(reply), /_OCR|doc2|kb1|sha256|approved-pdfs|em_/u);
   const [item] = reply.attachments;
   assert.equal(item.number, number);
+  for (const power of ['230.0W', '230 Watts', '0.23kW', '二百三十瓦']) {
+    const denied = await ask('F0J20018CD ' + power + ' 3C证书');
+    assert.equal(denied.attachments, undefined, power);
+    assert.match(denied.text, /功率/);
+  }
+  const typed = answer.replace('"watts":null', '"watts":170');
+  fixture = { refs: [sheet, pdf], answer: typed };
+  assert.equal((await ask('F0J20018CD 0.17kW 3C证书')).attachments?.[0]?.number, number);
+  fixture = { refs: [sheet, pdf], answer };
   const preview = base + '/certificates/' + item.id + '/preview';
   const download = base + '/certificates/' + item.id + '/download';
   for (const [url, disposition] of [[preview, 'inline'], [download, 'attachment']]) {
@@ -607,7 +711,26 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   fixture = { refs: [sheet, pdf], answer };
   const again = (await request({ text: '下载证书', conversation: reply.conversation }))[1];
   assert.equal(again.attachments[0].number, number);
-  fixture = { refs: [pdf], answer: '请补充商品编码。' };
+  fixture = { refs: [pdf], answer: withIntent('测试 27-ABC 的 3C 证书编号 ' + number) };
+  const pasted = await ask('提问\t结果 测试 27-ABC 3C 证书');
+  assert.equal(pasted.attachments?.[0]?.number, number);
+  const fileReply = await fetch(base + '/certificates/' + pasted.attachments[0].id + '/download');
+  assert.deepEqual(Buffer.from(await fileReply.arrayBuffer()), bytes);
+  const resend = (await request({ text: '发我 PDF', conversation: pasted.conversation }))[1];
+  assert.equal(resend.attachments?.[0]?.number, number);
+  const other = await ask('小新24-ILL的3C证书');
+  const switched = (await request({ text: '可以帮忙找找测试 27 ABC 的3C证书吗，采购那边急用🙏',
+    conversation: other.conversation }))[1];
+  assert.equal(switched.attachments?.[0]?.number, number);
+  assert.doesNotMatch(prompts.at(-1), /小新/);
+  assert.match(prompts.at(-1), /测试27-ABC/);
+  const more = (await request({ text: '要存档，麻烦再发 1 份 PDF，thanks！', conversation: other.conversation }))[1];
+  assert.equal(more.attachments?.[0]?.number, number);
+  fixture = { refs: [sheet, pdf], answer };
+  for (const q of ['只要文字，别发 F0J20018CD 的3C证书', 'F0J20018CD 节能证书', '测试 27 ABC 230W 3C']) {
+    assert.equal((await ask(q)).attachments, undefined, q);
+  }
+  fixture = { refs: [pdf], answer: withIntent('请补充商品编码。') };
   const series = await ask('测试 27-ABC 的3C证书');
   assert.match(series.text, /170W/);
   assert.doesNotMatch(series.text, /请补充商品编码/);
@@ -619,9 +742,9 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   assert.equal(conflict.attachments, undefined);
   const later = (await request({ text: '下载证书', conversation: series.conversation }))[1];
   assert.equal(later.attachments, undefined);
-  fixture = { refs: [pdf], answer: '证书已撤销。' };
+  fixture = { refs: [pdf], answer: withIntent('证书已撤销。') };
   assert.equal((await ask('测试 27-ABC 的3C证书')).attachments, undefined);
-  fixture = { refs: [{ ...pdf, knowledge_base_id: 'other' }], answer: '请补充商品编码。' };
+  fixture = { refs: [{ ...pdf, knowledge_base_id: 'other' }], answer: withIntent('请补充商品编码。') };
   assert.equal((await ask('测试 27-ABC 的3C证书')).attachments, undefined);
   const fixed = Date.now();
   const clock = t.mock.method(Date, 'now', () => fixed + 16 * 60000);

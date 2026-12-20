@@ -136,6 +136,7 @@ services:
       - ./server.mjs:/srv/server.mjs:ro
       - ./rules.mjs:/srv/rules.mjs:ro
       - ./certificates.mjs:/srv/certificates.mjs:ro
+      - ./certificate-intent.mjs:/srv/certificate-intent.mjs:ro
       - ./web:/srv/web:ro
       - ./published:/srv/published:ro
     environment:

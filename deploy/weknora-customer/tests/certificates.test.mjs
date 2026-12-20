@@ -117,6 +117,75 @@ test('完整系列可直接核对公开 PDF，多证按类别和编号区分，�
   assert.equal(seriesReply(entries, refs, '小新24-ILL 3C', '2030-01-01'), null);
 });
 
+test('粘贴问答表或用口语索取系列证书时保留下载，不能丢弃实际商品限制', () => {
+  const entry = { ...ccc, model: '小新24-ILL', stem: '小新24-ILL_3C认证_' + ccc.number };
+  const pdf = { knowledge_filename: entry.stem + '_OCR.pdf', content: '小新 24-ILL 证书编号：' + entry.number };
+  const find = (q, topic = '') => seriesReply([entry], [pdf], q, '2026-12-20', topic);
+  const pasted = '提问\t结果 小新 24-ILL 3C 证书';
+  for (const q of [pasted, '提问 结果\n小新 24-ILL 3C 证书\t✅ 支持预览、下载',
+    '问题：小新 24-ILL 的 3C 证书支持下载吗？', '小蓝，麻烦把小新24-ILL的3C证书发给我吧，谢谢！',
+    '请给我一个小新24-ILL 3C 证书的下载链接']) {
+    assert.deepEqual(find(q)?.entries, [entry], q);
+  }
+  assert.deepEqual(find('能发我一份 PDF 吗？', pasted)?.entries, [entry]);
+  for (const detail of ['230W', 'F0J20019CD', '和小新 27-ILL', '和价格', '已撤销', '节能证书', '不需要下载']) {
+    assert.equal(find(pasted + '\t' + detail), null, detail);
+  }
+  assert.equal(find('下载证书', pasted + ' 230W'), null);
+});
+
+test('查询只提取型号和证书类别，不依赖外围文字、排版或型号分隔符', () => {
+  const entries = [ccc, radio].map((e) => ({
+    ...e, model: '小新24-ILL', stem: '小新24-ILL_' + e.kind + '_' + e.number,
+  }));
+  const refs = entries.map((e) => ({
+    knowledge_filename: e.stem + '.pdf', content: '小新 24-ILL 证书编号 ' + e.number,
+  }));
+  const find = (q, topic) => seriesReply(entries, refs, q, '2026-12-20', topic)?.entries;
+  for (const model of ['小新 24-ILL', '小新２４－ｉｌｌ', '小新 24 ill', '小新24ILL', '小新\u200b24−ILL']) {
+    for (const wrap of [
+      (m) => '📎 客户留言｜' + m + '｜3C 证书｜急着投标，劳驾啦🙏',
+      (m) => '【申请部门】采购组\n设备：' + m + '\t资料：ＣＣＣ，拿来存档的',
+      (m) => '老板，' + m + '那台的 3 C 认证能甩一份过来不～',
+      (m) => 'please 🙏 ' + m + ' 3C certificate PDF, thanks!',
+      (m) => '1. 【10:32】请转给采购：' + m + ' 3C 证书来 1 份',
+      (m) => 'Please provide ' + m + ' CCC for our project',
+    ]) {
+      const q = wrap(model);
+      assert.deepEqual(find(q), [entries[0]], q);
+    }
+  }
+  assert.deepEqual(find('急用，还有无线电核准的呢？', '小新 24-ILL 的3C证书'), [entries[1]]);
+  assert.deepEqual(find('招标用，能发一份 PDF 过来么', '小新24-ILL 的 SRRC'), [entries[1]]);
+  assert.deepEqual(find('这台有3C吗？', '小新24-ILL 价格'), [entries[0]]);
+  assert.deepEqual(find('小新24-ILL证书'), entries);
+  assert.deepEqual(find('小新24-ILL 3C 证书', ''), [entries[0]]);
+  assert.equal(find('发我 PDF', '小新24-ILL 的防爆证书'), undefined);
+  for (const detail of ['230 W', '二百三十瓦', '16GB', 'PRO版', 'F0J20019CD', '和小新 27-XYZ',
+    '与另外一款', '节能证书', '不要发附件', '只要文字', '和多少钱', '和保修政策', '证书过期了吗']) {
+    assert.equal(find('麻烦找下小新24-ILL的3C证书，' + detail), undefined, detail);
+  }
+  for (const q of ['小新24-ILL1 3C', '小新24-ILL-PLUS 3C', '小新24-ILL* 3C', '小新24-ILL PDF',
+    '小新24-ILL 的节能证书', '小新24-ILL 的防爆证书', '小新24-ILL 说明书原件', '小新24-ILL 多少钱']) {
+    assert.equal(find(q), undefined, q);
+  }
+});
+
+test('商品查询和系列查询对带噪声的型号使用同一标准，验证证书原文仍须严格匹配', () => {
+  const entry = { ...ccc, stem: '示例27-ABC_3C认证_' + ccc.number };
+  const other = { ...entry, model: '示例24-DEF' };
+  const sheet = { knowledge_filename: '商品.xlsx', content: a };
+  const send = (question, model = '示例27-ABC') => {
+    const pdf = { knowledge_filename: entry.stem + '.pdf', content: model + ' 证书编号 ' + entry.number };
+    return answerOriginals([entry, other], [sheet, pdf], new Set([pdf]),
+      'F0000001CD 证书编号 ' + entry.number, question, '2026-12-20');
+  };
+  assert.deepEqual(send('转采购组：示例27 ABC，F0000001CD 3C 证书'), [entry]);
+  assert.deepEqual(send('转采购组：示例24 DEF，F0000001CD 3C 证书'), []);
+  assert.deepEqual(send('示例27ABC 3C 证书', '示例27ABC'), []);
+  assert.deepEqual(send('示例27ABC F0000001CD 配 2\u200B30W，3C 证书'), []);
+});
+
 test('完整配置尾码可定位同系列中的单款，仍拒绝同尾码冲突和不符功率', () => {
   const entry = { ...ccc, stem: '示例27-ABC_3C认证_' + ccc.number };
   const pdf = { knowledge_filename: entry.stem + '.pdf', content: '示例27-ABC 证书编号 ' + ccc.number };
