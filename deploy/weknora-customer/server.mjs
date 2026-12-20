@@ -2,7 +2,9 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { answerOriginals, publicOriginals } from './certificates.mjs';
+import {
+  answerOriginals, certificateFollowUp, certificateTopic, productTopic, publicOriginals, seriesModel, seriesReply,
+} from './certificates.mjs';
 import {
   directReply,
   excelReply,
@@ -239,8 +241,15 @@ async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signa
       return handoff(trialUnknown);
   }
   if (pdf && !result.human && cfg.originals) {
+    if (/已过期|失效|撤销|暂停|吊销|注销/u.test(result.text)) return result;
+    const day = shanghaiDay();
+    const series = seriesReply(cfg.originals, refs, cfg.question, day, cfg.topic);
+    if (series) {
+      const summary = screenExcelAnswer(series.text, trusted, trialUnknown, pdfTexts);
+      if (!summary.human) return { ...summary, attachments: series.entries.map(cfg.issueLink) };
+    }
     const entries = answerOriginals(cfg.originals, refs, cited, result.text,
-      cfg.question, shanghaiDay(), cfg.topic);
+      cfg.question, day, cfg.topic);
     if (entries.length) result.attachments = entries.map(cfg.issueLink);
   }
   return result;
@@ -356,8 +365,8 @@ export function createApp(cfg) {
     const id = randomUUID();
     const until = Date.now() + 15 * 60000;
     links.set(id, { entry, until });
-    const { model, kind, number } = entry;
-    return { id, model, kind, number, expiresAt: until };
+    const { model, kind, number, watts } = entry;
+    return { id, model, kind, number, watts, expiresAt: until };
   }
   const visitors = new Map(),
     rates = new Map();
@@ -547,19 +556,21 @@ export function createApp(cfg) {
         }
         calls++;
         // 短追问带上最近一次明确提问，仍需本轮重新检索并核验来源。
+        const certificateTurn = cfg.pdf && certificateFollowUp(query, current.certificateTopic || current.topic);
         const followUp =
           trial &&
           current.topic &&
           (/^(那|这|它|哪个|哪款|两款|重的|轻的|高配|低配|还有|能否|可以|支持|能不能)/u.test(
             query,
           ) ||
-            (cfg.pdf && /^(?:有|有没有)?(?:3C|CCC|证书|认证|有效期|无线电核准|下载证书|查看证书|证书原件|PDF|发我证书|把证书发给我)(?:吗|呢|多久|是多少)?[？?。]?$/iu.test(query)) ||
+            certificateTurn ||
             (cfg.excel &&
               /^(多少钱|价格|差价|什么价|内存|硬盘|保修|显卡)(多少|多久|呢|是多少|怎么样|多大)?[？?。]?$/u.test(
                 query,
               )));
+        const topic = certificateTurn && current.certificateTopic ? current.certificateTopic : current.topic;
         let prompt = followUp
-          ? '上次问的是「' + current.topic + '」。这次请回答「' + query + '」'
+          ? '上次问的是「' + topic + '」。这次请回答「' + query + '」'
           : query;
         // 两段表头中，单售显示器的金额位于代理价列。补充列名便于泛化的统计问题找到原表。
         if (
@@ -573,10 +584,16 @@ export function createApp(cfg) {
             : '（按商品表的编码去重统计电脑，尺寸列非空且价格为数字的行是电脑，不含单独的显示器。价格单位为元。）';
         }
         if (cfg.pdf && cfg.originals) {
-          upstream = { ...upstream, question: query, topic: followUp ? current.topic : '', issueLink };
+          upstream = { ...upstream, question: query, topic: followUp ? topic : '', issueLink };
+          if (seriesModel(cfg.originals, query, upstream.topic)) {
+            prompt += '（查询该系列公开证书原文，逐份引用对应证书编号和规格。仅说明证载范围，无需补充商品编码。）';
+          }
         }
         const result = await weknora(upstream, current, prompt);
         if (trial && !followUp && !result.human) current.topic = query;
+        if (cfg.pdf && followUp) current.topic = productTopic(current.topic, query);
+        if (cfg.pdf) current.certificateTopic = result.attachments?.length
+          ? certificateTopic(current.topic, result.attachments) : '';
         if (result.human) visitors.delete(key);
         return send(200, {
           ...result,

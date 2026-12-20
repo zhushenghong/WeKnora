@@ -94,12 +94,13 @@ function appendCertificate(bubble, item) {
   const card = get('certificate-template').content.firstElementChild.cloneNode(true);
   const title = item.model + ' · ' + item.kind;
   card.querySelector('strong').textContent = title;
-  card.querySelector('.serial').textContent = '编号 ' + item.number;
+  const watts = item.watts?.length ? ' · ' + item.watts.join('W、') + 'W' : '';
+  card.querySelector('.serial').textContent = '编号 ' + item.number + watts;
   // 路径和动作固定在本站，不跳转到模型生成的地址。
   for (const action of ['preview', 'download']) {
     const link = card.querySelector('.' + action);
     link.href = '/certificates/' + item.id + '/' + action;
-    link.setAttribute('aria-label', link.textContent.trim() + ' ' + title);
+    link.setAttribute('aria-label', link.textContent.trim() + ' ' + title + ' ' + item.number);
   }
   bubble.append(card);
 }
@@ -229,10 +230,10 @@ async function init() {
       : '云端 AI 根据公开参数回答，请勿输入个人信息。';
   }
   if (info.certificates) {
-    input.placeholder = '输入商品编码，查证书、比配置…';
-    get('note').textContent = '请用商品编码查询证书。匹配到可公开的原件时，可以在线预览或下载。若浏览器无法预览，请下载后打开。实际成交价、库存和交期请与销售人员核实。';
+    input.placeholder = '输入型号或商品编码，查证书、比配置…';
+    get('note').textContent = '输入完整型号可查看系列证书。要核对某一款配置，请提供商品编码或适配器功率。匹配的证书可预览或下载。实际成交价、库存和交期请与销售人员核实。';
     get('privacy').textContent = 'AI 根据公开商品表和证书回答，请勿输入个人信息。';
-    trialExamples[0][3] = ['service', '查询证书', 'F0JY005SCD 的|3C 证书编号是多少？'];
+    trialExamples[0][3] = ['service', '查询证书', '小新 24-ILL 的|3C 证书'];
   }
   if (demo || info.mode === 'preview') {
     examples[0][1][2] = '轻行 A14 16G 和 轻行 A14 32G 对比';

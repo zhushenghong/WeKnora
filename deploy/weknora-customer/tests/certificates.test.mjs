@@ -5,7 +5,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { asksCertificate, certificateReply, loadCertificates } from '../certificates.mjs';
+import {
+  answerOriginals, asksCertificate, certificateReply, certificateTopic, loadCertificates, seriesReply,
+} from '../certificates.mjs';
 
 const ccc = {
   model: '示例27-ABC', kind: '3C认证', number: '2025123412341234',
@@ -73,7 +75,58 @@ test('旧部署允许无清单，启用后核对清单与原件内容', (t) => {
   }
   save([entry, entry]);
   assert.throws(() => loadCertificates(folder));
+  const second = { ...entry, number: '2025123412341235', watts: [230] };
+  writeFileSync(join(path, [second.model, second.kind, second.number].join('_') + '.pdf'), sample + '2');
+  second.sha256 = createHash('sha256').update(sample + '2').digest('hex');
+  save([entry, second]);
+  assert.equal(loadCertificates(folder).length, 2);
   save([entry]);
   writeFileSync(pdf, sample + 'changed');
   assert.throws(() => loadCertificates(folder));
+});
+
+test('完整系列可直接核对公开 PDF，多证按类别和编号区分，不能推断某个配置适用', () => {
+  const entries = [ccc, { ...ccc, number: '2025123412341235', watts: [230] }, radio].map((e) => ({
+    ...e, model: '小新24-ILL', stem: '小新24-ILL_' + e.kind + '_' + e.number,
+  }));
+  const refs = entries.map((e) => ({
+    knowledge_filename: e.stem + '_OCR.pdf', content: '小新 24-ILL 证书编号：' + e.number,
+  }));
+  const find = (q, docs = refs, topic = '') => seriesReply(entries, docs, q, '2026-12-20', topic);
+  for (const q of ['小新 24-ILL 3C 证书\\', '小新24 - ill 的ＣＣＣ证书', '联想小新24-ILL的3C认证可以下载吗？']) {
+    const result = find(q);
+    assert.deepEqual(result.entries, entries.slice(0, 2), q);
+    assert.match(result.text, /135W、170W/);
+    assert.match(result.text, /230W/);
+    assert.doesNotMatch(result.text, /无线电/);
+  }
+  assert.deepEqual(find('小新24-ILL有哪些证书？').entries, entries);
+  assert.deepEqual(find('发我 PDF', refs, '小新24-ILL 3C证书').entries, entries.slice(0, 2));
+  assert.deepEqual(find('那无线电呢？', refs, '小新24-ILL 3C证书').entries, [entries[2]]);
+  const topic = certificateTopic('小新24-ILL 3C证书', [entries[2]]);
+  assert.deepEqual(find('把证书发给我', refs, topic).entries, [entries[2]]);
+  assert.equal(find('小新24-ILL 3C证书', [refs[0], refs[0]]).entries.length, 1);
+  for (const q of ['小新 24 3C', '小新24-ILL1 3C', '小新24-ILL 65W 3C', '小新24-ILL 65瓦 3C',
+    '小新24-ILL F0000001CD 3C', '小新24-ILL U9285H32G1TGW11VX 3C', '小新24-ILL和小新27-ILL证书',
+    '小新24-ILL 节能证书', '小新24-ILL 价格', '小新24-ILL 的发票 PDF', '小新24-ILL 3C证书和价格'])
+    assert.equal(find(q), null, q);
+  for (const patch of [{ content: '小新 24-ILL' }, { content: '小新 27-ILL 证书编号 ' + ccc.number },
+    { content: '小新 24-ILL***** 证书编号 ' + ccc.number },
+    { knowledge_filename: '其他.pdf' }, { id: 'analysis_123' }])
+    assert.equal(find('小新 24-ILL 3C 证书', [{ ...refs[0], ...patch }]), null);
+  assert.equal(seriesReply(entries, refs, '小新24-ILL 3C', '2030-01-01'), null);
+});
+
+test('完整配置尾码可定位同系列中的单款，仍拒绝同尾码冲突和不符功率', () => {
+  const entry = { ...ccc, stem: '示例27-ABC_3C认证_' + ccc.number };
+  const pdf = { knowledge_filename: entry.stem + '.pdf', content: '示例27-ABC 证书编号 ' + ccc.number };
+  const row = a.replace('27-ABC', '27-ABC U9285H32G1TW11VX');
+  const send = (detail, extra = '') => answerOriginals([entry],
+    [pdf, { knowledge_filename: '商品.xlsx', content: [row, b, extra].join('\n') }], new Set([pdf]),
+    'F0000001CD 证书编号 ' + ccc.number, '示例27-ABC ' + detail + ' 3C证书', '2026-12-20');
+  assert.deepEqual(send('U9285H32G1TW11VX'), [entry]);
+  assert.deepEqual(send('U9285H32G1TGW11VX'), []);
+  assert.deepEqual(send('U9285H32G1TW11VX 230W'), []);
+  assert.deepEqual(send('U9285H32G1TW11VX', row.replace('F0000001CD', 'F0000003CD')), []);
+  assert.deepEqual(send('U9285H32G1TW11VX', row.replace('170W', '230W')), []);
 });

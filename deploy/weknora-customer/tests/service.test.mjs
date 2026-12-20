@@ -590,7 +590,7 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   assert.equal((await fetch(base + '/certificates/doc2/download')).status, 404);
   assert.equal((await fetch(preview + '?file=other')).status, 404);
   for (const q of ['F0J20019CD 的3C证书', 'F0J20018CD 多少钱', 'F0J20018CD 与 F0J20019CD 证书',
-    'F0J20018CD 无线电核准证', '测试 27-ABC 的3C证书', 'F0J20018CD 230W 3C证书'])
+    'F0J20018CD 无线电核准证', '测试 27-ABC 230W 的3C证书', 'F0J20018CD 230W 3C证书'])
     assert.equal((await ask(q)).attachments, undefined, q);
   for (const event of [
     { refs: [sheet, pdf], answer: '证书编号 ' + number },
@@ -607,6 +607,22 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   fixture = { refs: [sheet, pdf], answer };
   const again = (await request({ text: '下载证书', conversation: reply.conversation }))[1];
   assert.equal(again.attachments[0].number, number);
+  fixture = { refs: [pdf], answer: '请补充商品编码。' };
+  const series = await ask('测试 27-ABC 的3C证书');
+  assert.match(series.text, /170W/);
+  assert.doesNotMatch(series.text, /请补充商品编码/);
+  assert.equal(series.attachments[0].number, number);
+  assert.equal((await fetch(base + '/certificates/' + series.attachments[0].id + '/download')).status, 200);
+  const follow = (await request({ text: '发我 PDF', conversation: series.conversation }))[1];
+  assert.equal(follow.attachments[0].number, number);
+  const conflict = (await request({ text: '那 230W 呢？', conversation: series.conversation }))[1];
+  assert.equal(conflict.attachments, undefined);
+  const later = (await request({ text: '下载证书', conversation: series.conversation }))[1];
+  assert.equal(later.attachments, undefined);
+  fixture = { refs: [pdf], answer: '证书已撤销。' };
+  assert.equal((await ask('测试 27-ABC 的3C证书')).attachments, undefined);
+  fixture = { refs: [{ ...pdf, knowledge_base_id: 'other' }], answer: '请补充商品编码。' };
+  assert.equal((await ask('测试 27-ABC 的3C证书')).attachments, undefined);
   const fixed = Date.now();
   const clock = t.mock.method(Date, 'now', () => fixed + 16 * 60000);
   assert.equal((await fetch(download)).status, 404);
