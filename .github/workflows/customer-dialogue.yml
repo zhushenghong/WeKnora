@@ -1,0 +1,43 @@
+name: 小蓝客服离线回归
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/weknora-customer/**'
+      - '.github/workflows/customer-dialogue.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/weknora-customer/**'
+      - '.github/workflows/customer-dialogue.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: deploy/weknora-customer
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node --test tests/*.test.mjs
+      - run: python3 -B -m unittest discover -s tests
+      - name: 检查容器配置
+        env:
+          DB_PASSWORD: offline
+          REDIS_PASSWORD: offline
+          JWT_SECRET: offline
+          SYSTEM_AES_KEY: offline
+          SYSTEM_SIGNING_KEY: offline
+          ADMIN_EMAIL: test@example.org
+          MODE: excel_pdf
+        run: docker compose --env-file /dev/null -f compose.yaml config --quiet

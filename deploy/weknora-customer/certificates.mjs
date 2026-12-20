@@ -8,6 +8,9 @@ const normalize = (text) => text.normalize('NFKC').toUpperCase().replace(/[‐�
 const compact = (text) => normalize(text).replace(/\s+/gu, '');
 const ccc = /(?<![A-Z0-9])(?:3C|CCC)(?![A-Z0-9])|强制性?产品认证/u;
 const radio = /无线电|SRRC|型号核准/u;
+export function certificateKinds(q) {
+  return [ccc.test(q) && '3C', radio.test(q) && '无线电型号核准'].filter(Boolean);
+}
 export const asksCertificate = (text) => {
   const q = queryText(text);
   return ccc.test(q) || radio.test(q) || /认证|证书|资质|核准|节能证/u.test(q);
@@ -17,8 +20,8 @@ const fileRequest = /PDF|原件|附件|下载|预览|发我|发给我|链接|再
 const certificateType = (q) => ccc.test(q) || radio.test(q);
 const unsupported = /节能|低蓝光|环保|能效|噪声|无频闪|MTBF|其他认证|ISO|质量体系|CE认证|FCC/u;
 const otherDocument = /发票|说明书|报价单|合同|保修卡|检测报告/u;
-const declined = /不发附件|(?:不要|不需要|不用|无需|别|不想|禁止)[^，。！？,\n]{0,48}(?:发|给|传|下载|附件|原件|PDF|证书)|(?:只|仅)(?:要|看|需|告诉我|告知|说)(?:文字|编号)|(?:PDF|文件|附件)别发/u;
-function declinesFile(q) {
+const declined = /不发附件|(?:不要|不需要|不用|无需|别|不想|禁止)[^，。！？,\n]{0,48}(?:发|给|传|下载|附件|原件|PDF|证书)|(?:只|仅)(?:要|看|需(?:要)?|给|告诉我|告知|说)(?:文字|编号)|(?:PDF|文件|附件)别发/u;
+export function declinesFile(q) {
   // 只排除一个证种时，保留另一种的请求，交给 confirmKind 核实。
   const request = q.replace(/(?:不要|不用|不需要)\s*(?:3C|CCC|无线电(?:型号核准)?|SRRC)(?:认证|证书)*\s*[,，、]\s*(?=只要|要的是)/gu, '');
   return declined.test(request);
@@ -249,7 +252,7 @@ function verifiesOriginal(entry, ref) {
 
 // 型号只来自已审核的清单。允许用户把连接符输成空格或省略，不做相似度猜测。
 // 与正文核对分开，不能因为提问允许省略连接符就放宽对 PDF 的核验。
-function queryModels(entries, text) {
+export function queryModels(entries, text) {
   const models = new Set(entries.map((entry) => compact(entry.model)));
   const found = [];
   for (const model of models) {
@@ -274,6 +277,11 @@ const otherTask = /价格|多少钱|报价|售价|预算|对比|比较|推荐|�
 const certificateStatus = /撤销|失效|吊销|暂停|注销|过期|真伪/u;
 function asksOtherTask(q) {
   return otherTask.test(q.replace(/(?:报价|价格)(?:先)?(?:不用|不要|不需要)/gu, ''));
+}
+
+export function conflictsWithCertificate(q) {
+  return unsupported.test(q) || otherDocument.test(q) || certificateStatus.test(q) ||
+    asksOtherTask(q) || otherProduct.test(q);
 }
 
 export function isProductSupplement(entries, question) {
@@ -333,7 +341,7 @@ export function resolveCertificate(entries, refs, cited, answer, question, day, 
   const q = queryText(question);
   const previous = queryText(topic || '');
   if (declinesFile(q) || intent?.action === 'text') return null;
-  if (unsupported.test(q) || otherDocument.test(q) || certificateStatus.test(q) || asksOtherTask(q))
+  if (conflictsWithCertificate(q))
     return intent?.action === 'attach' ? { ask: '请确认要查询的商品和资料类型，我会分开核对。' } : null;
   if (!intent) {
     if (hasPower(q) && asksCertificate(previous)) return { ask: askPower };
@@ -355,12 +363,14 @@ export function resolveCertificate(entries, refs, cited, answer, question, day, 
   }
   const models = queryModels(entries, source);
   const model = compact(intent.model);
-  if (models.length > 1 || (!model && !sku) || (model && model !== models[0]?.model))
+  // 追问里只给编码时，模型可能带出上轮系列。只有同码商品行与 PDF 都支持才接受。
+  const modelFromRow = model && sku && !models.length && !/\d{2}\s*[-_]?\s*[A-Z]{2,}/u.test(source.replaceAll(sku, ''));
+  if (models.length > 1 || (!model && !sku) || (model && model !== models[0]?.model && !modelFromRow))
     return { ask: askModel };
   const watts = [...new Set(powers(source))];
   if (writtenPower.test(source) || watts.length > 1 || (watts[0] ?? null) !== intent.watts)
     return { ask: askPower };
-  const chosen = entries.filter(e => (!resend || resend.includes(e.number)) &&
+  const chosen = entries.filter(e => (!model || compact(e.model) === model) && (!resend || resend.includes(e.number)) &&
     (intent.kind === 'ALL' || (e.kind === '3C认证' ? intent.kind === '3C' : intent.kind === 'SRRC')));
   const type = kindNames[intent.kind];
   const series = !sku && !watts.length && seriesModel(entries, type, source);
@@ -369,10 +379,11 @@ export function resolveCertificate(entries, refs, cited, answer, question, day, 
     return result ?? { ask: askEvidence };
   }
   // 具体配置还必须在 Excel 行、模型答复和所引用的 PDF 之间交叉核对。
-  const originals = answerOriginals(entries, refs, cited, answer, type, day, source, sku)
-    .filter(e => chosen.includes(e));
+  const match = verifiedAnswer(entries, refs, cited, answer, type, day, source, sku);
+  const originals = match.entries.filter(e => chosen.includes(e));
   if (!originals.length) return { ask: watts.length ? askPower : askEvidence };
-  return { entries: originals, text: describeCertificates(originals, sku) };
+  return { entries: originals, text: describeCertificates(originals, match.sku),
+    sku: match.sku, watts: watts[0] };
 }
 
 // 原生问答仍由 WeKnora 生成。下载范围仅取自已核准原件目录，浏览器不提供文件路径。
@@ -393,20 +404,26 @@ export function publicOriginals(folder) {
 }
 
 // 检索候选可能来自多个系列，只有答复实际引用且编号可核对的原件才能返回。
-export function answerOriginals(entries, refs, cited, answer, question, day, topic = '', expectedSku = '') {
+export function answerOriginals(entries, refs, cited, answer, question, day, topic = '') {
+  return verifiedAnswer(entries, refs, cited, answer, question, day, topic).entries;
+}
+
+function verifiedAnswer(entries, refs, cited, answer, question, day, topic, expectedSku = '') {
+  const absent = { entries: [] };
   if (!entries || !requestsDocument(question, topic) ||
       /无法|不能|未能|未查|不足|不符|不匹配|不适用|不覆盖|不在|不支持|不确定|待核实|过期|失效|撤销|暂停/u.test(answer))
-    return [];
+    return absent;
   const sheets = refs.filter((r) => /\.xlsx$/iu.test(r.knowledge_filename));
   const series = !expectedSku && seriesReply(entries, [...cited], question, day, topic);
   const match = series ? { applicable: series.entries } : matches(entries, sheets, question, day, topic, true);
-  if (!match || (expectedSku && expectedSku !== match.sku)) return [];
+  if (!match || (expectedSku && expectedSku !== match.sku)) return absent;
   const code = match.sku;
   const mentioned = normalize(answer).match(/(?<![A-Z0-9-])[A-Z0-9]{10}(?![A-Z0-9-])/gu) || [];
-  if (code && (!normalize(answer).includes(code) || mentioned.some((sku) => sku !== code))) return [];
-  return match.applicable.filter((entry) => {
+  if (code && (!normalize(answer).includes(code) || mentioned.some((sku) => sku !== code))) return absent;
+  const originals = match.applicable.filter((entry) => {
     const numbered = new RegExp('编号\\s*(?:为|是|:)?\\s*' + entry.number + '(?![\\d-])', 'u');
     if (!numbered.test(normalize(answer))) return false;
     return [...cited].some((ref) => verifiesOriginal(entry, ref));
   });
+  return { entries: originals, sku: code };
 }
