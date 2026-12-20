@@ -968,3 +968,55 @@ dialog button {
   .certificate { padding: 10px; }
   .pdf-actions a { flex-basis: 84px; font-size: 13px; }
 }
+
+.products {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  max-width: 390px;
+  white-space: normal;
+}
+.products button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #c7dcff;
+  border-radius: 12px;
+  background: #f2f7ff;
+  color: #144bad;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  line-height: 1.45;
+}
+.products button[data-order] { width: 100%; }
+.products button[data-order]::before {
+  content: attr(data-order);
+  flex: none;
+  width: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 50%;
+  color: white;
+  background: var(--blue);
+  font-size: 12px;
+}
+.products .alternative {
+  flex: 1 0 auto;
+  justify-content: center;
+  color: var(--muted);
+  background: white;
+}
+.products button:enabled:hover {
+  border-color: var(--blue);
+  background: #e7f1ff;
+}
+.products button:disabled {
+  filter: grayscale(1);
+  opacity: .75;
+}
+.products .alternative:disabled { display: none; }

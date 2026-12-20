@@ -245,3 +245,211 @@ test('明确指出缺的是哪张时不能把它当成已收，未核实用户�
   await ask('另一份我没收到3C，麻烦补发', reply(radio), [], (await start()).conversation);
   await ask('我有无线电，缺的那份是3C，发我一下', reply(yoga), [yoga], (await start()).conversation);
 });
+
+const catalogue = { ...sheet, content: [
+  '| F0K20069CD | 联想 小新Pro 27-IWC C532016G1TWLG-11Q | Core 5 320 / 16GB / 1TB SSD | 7699 | | |',
+  '| F0JY005SCD | 联想 小新 24-ILL U7256V16G512WL-11Q | 16GB / 512GB SSD / 90W | 5799 | | 小新24-ILL |',
+  '| F0JW004PCD | 联想 小新 27-ILL U7256V16G512WL-11Q | 16GB / 512GB SSD / 深空 / 90W | 5999 | | 小新27-ILL |',
+  '| F0JW0002CD | 联想 小新 27-ILL U7256V16G1TWL-11Q | 16GB / 1TB SSD / 深空 / 90W | 7299 | | 小新27-ILL |',
+  '| F0J20019CD | 联想 Yoga 27-IAH10 U9285H32G1TGW11VX | 32GB / RTX 4050 / 230W | 15499 | | Yoga27-IAH10 |',
+  '| F0J20018CD | 联想 Yoga 27-IAH10 U9285H32G1TW11VX | 32GB / 集成显卡 / 170W | 12499 | | Yoga27-IAH10 |',
+].join('\n') };
+const lookup = { refs: [catalogue], answer: '猜测其他商品，参考价 9999 元。' };
+
+test('含糊问价先选系列再选配置，价格、参数、证书复用同一件已确认商品', async t => {
+  const { ask, prompts } = await gateway(t);
+  const a = await ask('小新一体机多少钱', lookup, []);
+  assert.equal(a.choices?.length, 3);
+  assert.doesNotMatch(JSON.stringify(a), /9999|5799|7299|5999|F0JW/u);
+  const b = await ask('27的', lookup, [], a.conversation);
+  assert.equal(b.choices.length, 2);
+  const ordinary = b.choices.findIndex(label => /27-ILL/u.test(label));
+  assert.ok(ordinary >= 0);
+  const c = await ask('第' + (ordinary + 1) + '款', lookup, [], b.conversation);
+  assert.ok(c.choices.some(label => /512GB/u.test(label)));
+  assert.equal(prompts.length, 1);
+  const d = await ask('1T的', lookup, [], c.conversation);
+  assert.match(d.text, /F0JW0002CD.*7299/su);
+  assert.doesNotMatch(d.text, /9999|5999/u);
+  assert.match(prompts.at(-1), /F0JW0002CD.*多少钱/su);
+  const e = await ask('内存多大', lookup, [], d.conversation);
+  assert.match(e.text, /16GB/u);
+  assert.match(prompts.at(-1), /F0JW0002CD/u);
+  await ask('3C证书发我', reply(large, { sku: 'F0JW0002CD' }, [catalogue, pdf(large)]), [large], e.conversation);
+  assert.match(prompts.at(-1), /F0JW0002CD/u);
+});
+
+test('简称、错字和口述尺寸只用于建议，确认后才按完整系列核对证书', async t => {
+  const { ask, prompts } = await gateway(t);
+  for (const name of ['小心24寸', '小新二十四寸', '小新24-1LL', '小新 24']) {
+    const first = await ask(name + '的3C证书', reply(small), []);
+    assert.equal(first.choices?.length, 1, name);
+    assert.match(first.choices[0], /小新24-ILL/u);
+    assert.doesNotMatch(first.text, /202301/u);
+    await ask('是的', reply(small), [small], first.conversation);
+    assert.match(prompts.at(-1), /小新24-ILL.*3C/u);
+  }
+  const x = await ask('小心24的3C证书，只要编号不要附件', reply(small), []);
+  await ask('确认', reply(small), [], x.conversation);
+  assert.match(prompts.at(-1), /不要附件/u);
+});
+
+test('确认仅对当前访客有效，拒绝、换商品或资料已撤下都不沿用旧候选', async t => {
+  const { ask, prompts } = await gateway(t);
+  const start = () => ask('上次看的联想27寸，带独显的', lookup, []);
+  const a = await start();
+  assert.match(a.choices?.[0] || '', /RTX ?4050/u);
+  const b = await ask('对，就是这个，多少钱？', lookup, [], a.conversation);
+  assert.match(b.text, /15499/u);
+  await ask('换成小新 24-ILL 的3C', reply(small), [small], b.conversation);
+  assert.doesNotMatch(prompts.at(-1), /F0J20019CD/u);
+  const other = await start();
+  await ask('是的', reply(yoga), []);
+  assert.doesNotMatch(prompts.at(-1), /F0J20019CD/u);
+  const rejected = await ask('都不是', lookup, [], other.conversation);
+  assert.match(rejected.text, /尺寸|型号/u);
+  await ask('是的', reply(yoga), [], rejected.conversation);
+  assert.doesNotMatch(prompts.at(-1), /F0J20019CD/u);
+  const stale = await ask('对，多少钱', { refs: [sheet], answer: '9999 元' }, [], (await start()).conversation);
+  assert.doesNotMatch(stale.text, /9999|15499/u);
+});
+
+test('选项以本轮公开表格为准，不能从分析文本、外库或模型猜测生成', async t => {
+  const { ask } = await gateway(t);
+  for (const refs of [[], [{ ...catalogue, knowledge_base_id: 'other' }],
+    [{ ...sheet, content: '没有匹配结果' }, { ...catalogue, id: 'analysis_table' }]]) {
+    const data = await ask('小心24寸多少钱', { refs, answer: '小新 24-ILL 9999 元' }, []);
+    assert.equal(data.choices, undefined);
+    assert.doesNotMatch(data.text, /9999/u);
+  }
+  const legacy = { ...sheet, content: '| AIO | F0JY005SCD | 小新 24-ILL U7256V16G512WL-11Q | 16GB/90W_89电源适配器/灰 | 5799 | 是 |' };
+  const named = { ...sheet, content: '商品编码: F0JY005SCD,商品名称: 联想 小新 24-ILL,配置描述: 16GB / 90W,价格（元）: 5799,认证型号: 小新24-ILL' };
+  for (const ref of [legacy, named]) {
+    const a = await ask('小新24多少钱', { refs: [ref], answer: '请确认。' }, []);
+    assert.equal(a.choices?.length, 1);
+    const b = await ask('对', { refs: [ref], answer: '5999 元' }, [], a.conversation);
+    assert.match(b.text, /5799/u);
+  }
+});
+
+test('口误接近的名称仅建议，不能把相同尺寸的陌生系列或不同功率当成目标', async t => {
+  const { ask, prompts } = await gateway(t);
+  const near = await ask('Yogo 27寸独显多少钱', lookup, []);
+  assert.equal(near.choices?.length, 1);
+  assert.match(near.choices[0], /Yoga27-IAH10/u);
+  const other = await ask('ThinkPad 27寸多少钱', lookup, []);
+  assert.equal(other.choices, undefined);
+  const pending = await ask('联想27寸的独显，发3C证书', lookup, []);
+  const no = await ask('确认，但电源170W', correct(), [], pending.conversation);
+  assert.match(no.text, /核对|功率/u);
+  await ask('是的', correct(), [], no.conversation);
+  assert.doesNotMatch(prompts.at(-1), /F0J20019CD/u);
+});
+
+test('先按系列拿证，再问价格需选配置；改价后只展示最新一行，拒绝选择不能继承旧价格', async t => {
+  const { ask } = await gateway(t);
+  const first = await ask('小新27寸的3C证书', lookup, []);
+  const s = await ask('小新27-ILL', reply(large), [large], first.conversation);
+  const price = await ask('多少钱', lookup, [], s.conversation);
+  assert.equal(price.choices?.length, 2);
+  const refreshed = { ...lookup, refs: [{ ...catalogue, content: catalogue.content.replace('5999', '6199') }] };
+  const final = await ask('512的', refreshed, [], price.conversation);
+  assert.match(final.text, /6199/u);
+  assert.doesNotMatch(final.text, /5999|9999/u);
+});
+
+test('多轮筛选保留原问题，复合条件和带改口的新商品不确认上一款', async t => {
+  const { ask, prompts } = await gateway(t);
+  const a = await ask('小新一体机多少钱', lookup, []);
+  const b = await ask('要27寸普通版', lookup, [], a.conversation);
+  assert.equal(b.choices?.length, 2);
+  assert.match(b.text, /小新27-ILL/u);
+  assert.doesNotMatch(JSON.stringify(b), /小新Pro/u);
+  const c = await ask('第二个', lookup, [], b.conversation);
+  assert.match(c.text, /7299/u);
+  const d = await ask('小新24的3C', lookup, [], c.conversation);
+  const e = await ask('不是，换成Yoga 27的3C证书', lookup, [], d.conversation);
+  assert.ok(e.choices?.every(label => label.includes('Yoga')));
+  await ask('嗯', reply(yoga), [yoga], e.conversation);
+  assert.doesNotMatch(prompts.at(-1), /24-ILL/u);
+});
+
+test('没有编码的样例也能按完整名称查价，精确编码、询库存和预算推荐仍走原流程', async t => {
+  const { ask, prompts } = await gateway(t);
+  const row = { ...sheet, content: '| | 联想 小新Air14 2026 Ultra5-226V 16G 512G 25CD | Ultra 5 226V / 16GB / 512GB / 深空灰 | 5200 | 含税 | |' };
+  const air = { refs: [row, catalogue], answer: '参考价 9999 元。' };
+  const a = await ask('小新air14多少钱', air, []);
+  assert.equal(a.choices?.length, 1);
+  const b = await ask('对', air, [], a.conversation);
+  assert.match(b.text, /5200/u);
+  assert.match(prompts.at(-1), /25CD/u);
+  const count = prompts.length;
+  assert.match((await ask('小新27有现货吗', lookup, [])).text, /销售/u);
+  assert.equal(prompts.length, count);
+  for (const q of ['小新一体机预算6000求推荐', 'F0JY005SCD 小新24多少钱', '小新 27 和 Pro 版屏幕有何区别？']) {
+    const data = await ask(q, lookup, []);
+    assert.equal(data.choices, undefined);
+    assert.equal(prompts.at(-1), q);
+  }
+});
+
+test('空格和标点不能造成尺寸与证种粘连，独显版不得借用同系列的低功率证书', async t => {
+  const { ask, prompts } = await gateway(t);
+  for (const raw of ['小新 24 3C证书', '小心24寸，发我三C认证', '小新24-1LL 3C证书']) {
+    const q = await ask(raw, lookup, []);
+    assert.equal(q.choices?.length, 1, raw);
+    await ask('第1款', reply(small), [small], q.conversation);
+    assert.match(prompts.at(-1), /小新24-ILL.*3C/u);
+  }
+  const a = await ask('瑜伽27寸独显的3C', lookup, []);
+  assert.equal(a.choices?.length, 1);
+  await ask('对', { ...wrong(), refs: [catalogue, pdf(yoga)] }, [], a.conversation);
+  assert.match(prompts.at(-1), /F0J20019CD/u);
+});
+
+test('点选系列下的多种配置时不自动确认某一台，拒收附件后不能靠简单确认恢复发放', async t => {
+  const { ask } = await gateway(t);
+  const q = await ask('小新27的价格', lookup, []);
+  const pending = await ask('是的', lookup, [], q.conversation);
+  assert.equal(pending.choices.length, 2);
+  const first = await ask('小新24的3C', lookup, []);
+  const stop = await ask('对，但不要发附件', reply(small), [], first.conversation);
+  await ask('确认', reply(small), [], stop.conversation);
+});
+
+test('手机卡片只列不同配置，共同型号和内存仍显示，客户能看懂每个选项', async t => {
+  const { ask } = await gateway(t);
+  const a = await ask('小新27寸普通版多少钱', lookup, []);
+  assert.match(a.text, /小新27-ILL.*16GB/su);
+  assert.deepEqual(a.choices, ['512GB', '1TB']);
+});
+
+test('尺寸筛选不能确认尚未展示的型号，未确定商品时可以改为按用途推荐', async t => {
+  const { ask, prompts } = await gateway(t);
+  const rows = ['24-ILL', '24-IWC', '27-ILL', '27-IWC', '32-IPH'].map((model, i) =>
+    '| F0JY005' + i + 'CD | 小新 ' + model + ' | 16GB | 5200 | | |').join('\n');
+  const largeList = { refs: [{ ...sheet, content: rows }], answer: '已找到' };
+  const a = await ask('小新一体机多少钱', largeList, []);
+  assert.ok(a.choices.includes('32 英寸'));
+  const b = await ask('32寸', largeList, [], a.conversation);
+  assert.match(b.choices?.[0] || '', /32-IPH/u);
+  const c = await ask('不确定，帮我推荐', largeList, [], b.conversation);
+  assert.match(c.text, /预算.*用途/u);
+  assert.equal(prompts.length, 1);
+});
+
+test('带显卡的英文简称和尺寸不能拼成编码，明确型号和货号遇到候选时优先处理', async t => {
+  const { ask, prompts } = await gateway(t);
+  const q = await ask('Yoga 27 RTX4050 多少钱', lookup, []);
+  assert.equal(q.choices?.length, 1);
+  assert.match(q.choices[0], /RTX 4050/u);
+  await ask('换成 F0J20018CD 170W 的3C证书', correct(), [yoga], q.conversation);
+  assert.match(prompts.at(-1), /F0J20018CD/u);
+});
+
+test('从多项里选择型号后，再补发不同证种不能忘记上一轮收到了哪些证书', async t => {
+  const { ask } = await gateway(t);
+  const a = await ask('瑜伽27寸3C和无线电证书都要', lookup, []);
+  const b = await ask('是的', both(), [yoga, radio], a.conversation);
+  await ask('3C我有了，缺的那份麻烦补发', reply(radio), [radio], b.conversation);
+});

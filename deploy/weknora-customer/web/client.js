@@ -105,7 +105,27 @@ function appendCertificate(bubble, item) {
   bubble.append(card);
 }
 
-function line(text, mine = false, human = false, attachments = []) {
+function appendChoices(bubble, choices) {
+  if (!Array.isArray(choices) || !choices.length || choices.length > 4) return;
+  const list = document.createElement('div');
+  list.className = 'products';
+  list.setAttribute('role', 'group');
+  list.setAttribute('aria-label', '选择您要咨询的商品');
+  const actions = choices.length > 1 ? ['帮我推荐', '都不是'] : ['都不是'];
+  for (const [i, label] of [...choices, ...actions].entries()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    const action = i >= choices.length;
+    if (action) button.className = 'alternative';
+    else button.dataset.order = i + 1;
+    button.onclick = () => ask(action ? label : '第' + (i + 1) + '款', true, label);
+    list.append(button);
+  }
+  bubble.append(list);
+}
+
+function line(text, mine = false, human = false, attachments = [], choices) {
   if (!mine && ['preview', 'trial', 'unavailable'].includes(info.mode) && human) {
     text = '试用服务暂时不可用，请稍后再试或与原销售人员核实。';
     human = false;
@@ -119,6 +139,7 @@ function line(text, mine = false, human = false, attachments = []) {
   if (!mine && !human && info.certificates && Array.isArray(attachments)) {
     for (const item of attachments) appendCertificate(bubble, item);
   }
+  if (!mine && !human && info.excel) appendChoices(bubble, choices);
   node.append(bubble);
   if (human) {
     const btn = document.createElement('button');
@@ -152,16 +173,18 @@ async function request(url, body) {
     clearTimeout(timer);
   }
 }
-async function ask(raw, fromFaq = false) {
+async function ask(raw, keepDraft = false, display) {
   const text = raw.trim();
   if (!text || busy || get('form').hidden) return;
   // 点击推荐问题时保留客户尚未发送的草稿。
-  if (!fromFaq) input.value = '';
+  if (!keepDraft) input.value = '';
+  // 选项编号只在当前追问有效，历史卡片不得再次提交。
+  for (const button of get('chat').querySelectorAll('.products button:enabled')) button.disabled = true;
   setBusy(true);
   get('intro').hidden = true;
   get('reset').hidden = false;
   get('shell').classList.add('talking');
-  line(text, true);
+  line(display || text, true);
   const waiting = line('小蓝正在查资料…');
   waiting.classList.add('waiting');
   try {
@@ -169,7 +192,7 @@ async function ask(raw, fromFaq = false) {
     if ('conversation' in result) conversation = result.conversation;
     if (!result.text) throw Error('暂时无法咨询');
     waiting.remove();
-    line(result.text, false, result.human, result.attachments);
+    line(result.text, false, result.human, result.attachments, result.choices);
   } catch {
     conversation = null;
     waiting.remove();
@@ -230,8 +253,8 @@ async function init() {
       : '云端 AI 根据公开参数回答，请勿输入个人信息。';
   }
   if (info.certificates) {
-    input.placeholder = '输入型号或商品编码，查证书、比配置…';
-    get('note').textContent = '输入完整型号可查看系列证书。要核对某一款配置，请提供商品编码或适配器功率。匹配的证书可预览或下载。实际成交价、库存和交期请与销售人员核实。';
+    input.placeholder = '说个商品名、尺寸或配置，问问小蓝…';
+    get('note').textContent = '记不清型号也可以说“小新 27 寸”，我会帮您确认。核对具体设备的证书时，可能还需确认铭牌功率。匹配的证书可预览或下载。实际成交价、库存和交期请与销售人员核实。';
     get('privacy').textContent = 'AI 根据公开商品表和证书回答，请勿输入个人信息。';
     trialExamples[0][3] = ['service', '查询证书', '小新 24-ILL 的|3C 证书'];
   }

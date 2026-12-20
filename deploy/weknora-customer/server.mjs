@@ -6,6 +6,9 @@ import {
   certificateClarification, productTopic, publicOriginals, resolveCertificate, seriesModel,
 } from './certificates.mjs';
 import { certificateSubject, deliveredState, prepareCertificateTurn } from './certificate-dialogue.mjs';
+import {
+  chooseProduct, productSuggestions, searchProduct, selectedAnswer, selectedFollowUp,
+} from './product-selection.mjs';
 import { splitCertificateAnswer } from './certificate-intent.mjs';
 import {
   directReply,
@@ -176,6 +179,12 @@ function excelReferences(refs, kbs, pdf) {
 
 async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signal, cfg) {
   const { excel, pdf } = cfg;
+  // 候选只来自渠道核验过的工作簿。模型负责检索，首轮不展示推测的报价或附件。
+  if (cfg.search) return productSuggestions(cfg.search, searched ? refs : []);
+  if (cfg.selected) {
+    const response = selectedAnswer(cfg.selected, cfg.question, searched ? refs : []);
+    if (response) return response;
+  }
   const parsed = pdf ? splitCertificateAnswer(answer) : { text: answer };
   if (parsed.invalid) return { text: '请再确认完整型号和所需证书类别，我会重新核对。', human: false };
   if (!refs.length && cfg.originals && parsed.intent?.action === 'clarify') {
@@ -567,6 +576,31 @@ export function createApp(cfg) {
           }
           upstream = { ...cfg, timeout: remaining };
         }
+        let selection;
+        let search;
+        if (cfg.pdf) {
+          selection = current.selection ? chooseProduct(current.selection, query)
+            : selectedFollowUp(current.selected, query, current.certificate?.sent);
+          current.selection = undefined;
+          current.selected = selection?.selected;
+          if (selection?.reply) {
+            const { selection: next, ...data } = selection.reply;
+            current.selection = next;
+            return send(200, { ...data, conversation: key });
+          }
+          if (selection?.refine) {
+            query = selection.refine;
+            search = searchProduct(query, cfg.originals);
+          } else if (selection) query = selection.query;
+          else {
+            const pending = current.certificate?.pending;
+            search = searchProduct(pending ? query + ' 的' + pending : query, cfg.originals);
+          }
+          if (search || selection) {
+            current.topic = '';
+            current.certificate = undefined;
+          }
+        }
         const turn = cfg.pdf && cfg.originals
           ? prepareCertificateTurn(cfg.originals, current.certificate, current.topic, query) : {};
         if (turn.ask) {
@@ -615,12 +649,19 @@ export function createApp(cfg) {
             prompt += '（查询' + model + '系列公开证书原文，逐份引用对应证书编号和规格。仅说明证载范围，无需补充商品编码。）';
           }
         }
-        const { pending, state, ...result } = await weknora(upstream, current, prompt);
+        if (search) {
+          prompt = query + '（顾客可能只记得简称或读音。请检索公开商品表中可能匹配的商品行，' +
+            '检索参考词为“' + search.terms + '”。不要猜测具体配置、价格或证书，等顾客确认。）';
+        }
+        const { pending, state, selection: choices, ...result } = await weknora(
+          { ...upstream, question: query, search, selected: current.selected }, current, prompt);
+        current.selection = choices;
         if (trial && !result.human && !followUp) current.topic = query;
         if (cfg.pdf && followUp) current.topic = productTopic(current.topic, query);
         if (cfg.pdf) {
           current.certificate = state || (pending ? { pending } : undefined);
           if (state) current.topic = certificateSubject(state);
+          if (search) current.topic = '';
         }
         if (result.human) visitors.delete(key);
         return send(200, {
