@@ -753,3 +753,33 @@ test('只有回答实际引用且适配的公开原件能预览和下载，知�
   writeFileSync(file, '%PDF-1.4\nchanged');
   assert.equal((await fetch(download)).status, 404);
 });
+
+test('商品和证书试用允许每分钟连续问 20 次，超限提示剩余秒数并保留会话', async t => {
+  const cfg = settings({ ...trial, MODE: 'excel_pdf', TRIAL_DOCUMENT_ID: '' }, null);
+  assert.equal(cfg.daily, 100);
+  assert.equal(cfg.concurrent, 2);
+  const base = await listen(createApp(cfg), t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const ask = () => fetch(base + '/ask', {
+    method: 'POST',
+    headers: { origin: cfg.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ text: '你好' }),
+  });
+  for (let i = 1; i <= 20; i++) {
+    if (i === 7) now += 35000;
+    const result = await ask();
+    assert.equal(result.status, 200, '第' + i + '次');
+    await result.json();
+  }
+  const limited = await ask();
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('retry-after'), '25');
+  const body = await limited.json();
+  assert.match(body.text, /25 秒/u);
+  assert.equal(Object.hasOwn(body, 'conversation'), false);
+  now += 25000;
+  const retry = await ask();
+  assert.equal(retry.status, 200);
+  await retry.json();
+});

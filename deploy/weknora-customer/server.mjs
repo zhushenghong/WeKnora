@@ -104,7 +104,8 @@ export function settings(env, catalog) {
     catalog,
     upstream: 'http://app:8080',
     timeout: excel ? 35000 : 14000,
-    perMinute: mode === 'trial' ? 6 : 12,
+    // 商品选项与追问共用 /ask，只有公开商品与证书模式放宽到每分钟 20 次。
+    perMinute: pdf ? 20 : mode === 'trial' ? 6 : 12,
     daily: mode === 'trial' ? 100 : 1000,
     concurrent: excel ? 2 : mode === 'trial' ? 3 : 5,
   };
@@ -483,8 +484,14 @@ export function createApp(cfg) {
       const now = Date.now();
       const entry = rates.get(ip);
       if (!entry || entry.until <= now) rates.set(ip, { count: 0, until: now + 60000 });
-      if (++rates.get(ip).count > cfg.perMinute)
-        return send(429, handoff('提问过于频繁，请稍后再试或联系人工。'));
+      const rate = rates.get(ip);
+      if (++rate.count > cfg.perMinute) {
+        if (!cfg.pdf) return send(429, handoff('提问过于频繁，请稍后再试或联系人工。'));
+        const seconds = Math.ceil((rate.until - now) / 1000);
+        res.setHeader('Retry-After', seconds);
+        // 请求未进入问答流程，省略 conversation 让页面保留原会话，便于继续选商品。
+        return send(429, { text: '提问较频繁，请在 ' + seconds + ' 秒后重试。', human: false });
+      }
       const chunks = [];
       let length = 0;
       for await (const chunk of req) {

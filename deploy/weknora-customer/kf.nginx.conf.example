@@ -1,5 +1,6 @@
 # 证书及咨询服务已验证后加载。仅代理客户路径，试用期间禁止搜索引擎收录。
 limit_req_zone $binary_remote_addr zone=pc_shop:2m rate=12r/m;
+limit_req_zone $binary_remote_addr zone=pc_shop_ask:2m rate=20r/m;
 server {
     listen 443 ssl;
     server_name kf.booksee.top;
@@ -36,7 +37,8 @@ server {
     }
     location = /ask {
         proxy_read_timeout 40s;
-        limit_req zone=pc_shop burst=5 nodelay;
+        # 允许第 21 次请求到达网关，返回本轮剩余等待秒数。
+        limit_req zone=pc_shop_ask burst=20 nodelay;
         limit_req_status 429;
         proxy_pass http://127.0.0.1:18681;
     }
