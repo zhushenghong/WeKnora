@@ -24,3 +24,7 @@ __pycache__/
 # 仅保留随包的两份虚构样表，正式批次放在公司资料目录。
 !/样表/产品参数表.xlsx
 !/样表/FAQ问答表.xlsx
+
+# 微信工具写入本机测试号、开发者设置和预览记录，正式构建单独配置。
+/miniprogram/project.config.json
+/miniprogram/project.private.config.json

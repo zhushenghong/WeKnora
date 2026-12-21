@@ -1,0 +1,11 @@
+<view class="panel">
+  <view class="mark pdf">PDF</view>
+  <view class="title">商品证书原件</view>
+  <view class="hint">{{message}}</view>
+  <button wx:if="{{retryable}}" class="primary" bindtap="download">{{opened ? '再次打开' : '重新下载'}}</button>
+  <block wx:if="{{canCopy}}">
+    <button class="secondary" bindtap="copyLink">复制证书链接</button>
+    <view class="hint">复制后请在手机浏览器打开。链接从小蓝发出时起 15 分钟内有效。</view>
+  </block>
+  <button class="secondary" bindtap="back">返回小蓝</button>
+</view>

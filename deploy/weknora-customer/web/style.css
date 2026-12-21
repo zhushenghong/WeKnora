@@ -911,7 +911,8 @@ dialog button {
 }
 .pdf-heading,
 .pdf-actions,
-.pdf-actions a {
+.pdf-actions a,
+.pdf-actions button {
   display: flex;
   align-items: center;
 }
@@ -944,7 +945,8 @@ dialog button {
   font-variant-numeric: tabular-nums;
 }
 .pdf-actions { gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.pdf-actions a {
+.pdf-actions a,
+.pdf-actions button {
   flex: 1 0 92px;
   justify-content: center;
   gap: 5px;
@@ -956,6 +958,7 @@ dialog button {
   font-weight: 600;
   text-decoration: none;
 }
+.pdf-actions button:disabled { opacity: 0.65; }
 .pdf-actions .preview {
   background: white;
   border: 1px solid #b9d3ff;
@@ -964,6 +967,15 @@ dialog button {
 .pdf-actions a:hover { box-shadow: 0 3px 10px #165ae633; }
 .pdf-actions .icon { width: 16px; height: 16px; }
 .certificate small { margin-top: 9px; font-size: 12px; }
+.certificate small input {
+  width: 100%;
+  padding: 8px;
+  margin-top: 6px;
+  background: white;
+  border: 1px solid #b9d3ff;
+  border-radius: 8px;
+  font-size: 16px;
+}
 @media (max-width: 380px) {
   .certificate { padding: 10px; }
   .pdf-actions a { flex-basis: 84px; font-size: 13px; }

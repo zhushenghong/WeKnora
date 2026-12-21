@@ -381,6 +381,9 @@ async function weknora(cfg, session, query) {
   throw Error('incomplete');
 }
 
+// 仅小程序入口需要微信 JS-SDK 1.6.0 跳转到原生 PDF 页面。策略与资源校验共用同一摘要。
+const wechatIntegrity = 'sha384-bhnoAf0QbZ3a4P9JqPJNMlBxDP0bxxqnuRLFdwyTOUOUqCcvFKk6Jv4M+x9r+P+d';
+
 export function createApp(cfg) {
   // 每次答复签发独立短链接。只在当前进程保存核准的文件对象，不接受任意文件名或文档编号。
   const links = new Map();
@@ -404,6 +407,8 @@ export function createApp(cfg) {
   ]);
   const server = createServer({ requestTimeout: 10000, headersTimeout: 8000 }, async (req, res) => {
     const trace = randomUUID();
+    const mini = req.url.startsWith('/?') &&
+      new URLSearchParams(req.url.slice(2)).get('from') === 'miniprogram';
     const send = (status, body, type = 'application/json') => {
       if (cfg.mode === 'trial' && status >= 400 && body.human) {
         const text =
@@ -418,7 +423,8 @@ export function createApp(cfg) {
         'Content-Type': type + '; charset=utf-8',
         'Cache-Control': 'no-store',
         'Content-Security-Policy':
-          "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'",
+          "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'" +
+          (mini ? "; script-src 'self' '" + wechatIntegrity + "'" : ''),
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
         'X-Request-Id': trace,
@@ -472,7 +478,12 @@ export function createApp(cfg) {
       }
       if (read && files.has(path)) {
         const [name, type] = files.get(path);
-        return send(200, readFileSync(new URL('./web/' + name, import.meta.url)), type);
+        const content = readFileSync(new URL('./web/' + name, import.meta.url));
+        if (mini) {
+          const meta = '<meta name="wechat-sdk-integrity" content="' + wechatIntegrity + '">';
+          return send(200, content.toString().replace('</head>', meta + '</head>'), type);
+        }
+        return send(200, content, type);
       }
       if (req.method !== 'POST' || req.url !== '/ask') return send(404, {});
       if (!['live', 'preview', 'trial'].includes(cfg.mode)) return send(503, fallback());

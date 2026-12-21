@@ -1,0 +1,10 @@
+{
+  "pages": ["pages/chat/index", "pages/certificate/index"],
+  "window": {
+    "navigationBarTitleText": "小蓝 · 电脑选购助手",
+    "navigationBarBackgroundColor": "#216aff",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#eaf6ff"
+  },
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,34 @@
+page {
+  background: linear-gradient(180deg, #d7ebff, #f6fbff 50%);
+  color: #102959;
+  min-height: 100vh;
+}
+.panel {
+  padding: 18vh 60rpx 60rpx;
+  text-align: center;
+}
+.mark {
+  margin: 0 auto 40rpx;
+  width: 124rpx;
+  line-height: 124rpx;
+  border-radius: 38rpx;
+  background: linear-gradient(140deg, #38baff, #194aed);
+  color: white;
+  font-size: 40rpx;
+  font-weight: bold;
+  box-shadow: 0 14rpx 36rpx #185edf30;
+}
+.pdf { background: linear-gradient(140deg, #ff8567, #db324a); }
+.title { font-weight: bold; font-size: 42rpx; }
+.hint { margin: 24rpx auto 56rpx; line-height: 1.65; color: #496280; font-size: 31rpx; }
+.panel button {
+  font-size: 32rpx;
+  line-height: 92rpx;
+  padding: 0;
+  width: 100%;
+  border-radius: 46rpx;
+  margin: 20rpx auto;
+}
+button::after { border: none; }
+.primary { color: white; background: #1457e7; }
+.secondary { color: #1457e7; background: white; }

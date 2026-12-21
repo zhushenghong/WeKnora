@@ -89,19 +89,107 @@ function contact() {
   if (get('help').showModal) get('help').showModal();
   else get('help').setAttribute('open', '');
 }
+// 只在微信小程序里点击证书时加载 SDK，脚本失败不影响聊天和普通浏览器下载。
+const wechatPin = document.querySelector('meta[name="wechat-sdk-integrity"]')?.content;
+let sdkReady;
+function wechatBridge() {
+  if (sdkReady) return sdkReady;
+  sdkReady = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const timer = setTimeout(fail, 8000);
+    function fail() {
+      clearTimeout(timer);
+      script.remove();
+      sdkReady = null;
+      reject(Error('微信组件不可用'));
+    }
+    script.onload = () => {
+      clearTimeout(timer);
+      if (!window.wx?.miniProgram?.navigateTo) return fail();
+      resolve(window.wx.miniProgram);
+    };
+    script.onerror = fail;
+    script.integrity = wechatPin;
+    script.crossOrigin = 'anonymous';
+    script.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
+    document.head.append(script);
+  });
+  return sdkReady;
+}
+
+function useMiniViewer(card, item) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '微信打开 PDF';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = '复制链接';
+  copy.className = 'preview';
+  const note = card.querySelector('small');
+  const original = note.textContent;
+  note.setAttribute('role', 'status');
+  // 模拟器和部分微信版本无法调起原生阅读器，允许用户手动在浏览器打开同一份原件。
+  // 卡片来自尚未挂载的模板，此时链接的 href 可能仍是相对路径。
+  const url = new URL('/certificates/' + item.id + '/download', window.location.origin).href;
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      note.textContent = '链接已复制，请在浏览器中打开。链接自签发起 15 分钟内有效。';
+    } catch {
+      const field = document.createElement('input');
+      field.readOnly = true;
+      field.setAttribute('aria-label', '证书临时链接');
+      field.value = url;
+      note.replaceChildren('请长按复制链接，15 分钟内有效。', field);
+      field.focus();
+      field.select();
+    }
+  };
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = copy.disabled = true;
+    note.textContent = '正在打开证书…';
+    let timer;
+    try {
+      const bridge = await wechatBridge();
+      if (!window.WeixinJSBridge) throw Error('微信环境未就绪');
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(reject, 6000);
+        bridge.navigateTo({
+          url: '/pages/certificate/index?id=' + item.id,
+          success: resolve,
+          fail: reject,
+        });
+      });
+      note.textContent = original;
+    } catch {
+      note.textContent = '微信阅读器暂不可用，请复制链接后在浏览器中打开。';
+    } finally {
+      clearTimeout(timer);
+      button.disabled = copy.disabled = false;
+    }
+  };
+  card.querySelector('.pdf-actions').replaceChildren(button, copy);
+}
+
 function appendCertificate(bubble, item) {
-  if (!item || !/^[a-f0-9-]{36}$/u.test(item.id)) return;
+  if (!item || typeof item.id !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(item.id)) return;
   const card = get('certificate-template').content.firstElementChild.cloneNode(true);
   const title = item.model + ' · ' + item.kind;
   card.querySelector('strong').textContent = title;
   const watts = item.watts?.length ? ' · ' + item.watts.join('W、') + 'W' : '';
   card.querySelector('.serial').textContent = '编号 ' + item.number + watts;
+  // 微信环境标志有时晚于首屏脚本就绪，在实际渲染证书时判断。
+  const inMini = wechatPin &&
+    (window.__wxjs_environment === 'miniprogram' || /miniProgram/i.test(navigator.userAgent));
   // 路径和动作固定在本站，不跳转到模型生成的地址。
   for (const action of ['preview', 'download']) {
     const link = card.querySelector('.' + action);
     link.href = '/certificates/' + item.id + '/' + action;
     link.setAttribute('aria-label', link.textContent.trim() + ' ' + title + ' ' + item.number);
   }
+  if (inMini) useMiniViewer(card, item);
   bubble.append(card);
 }
 

@@ -1,0 +1,8 @@
+<web-view wx:if="{{!failed}}" src="{{src}}" binderror="onError" />
+<view wx:else class="panel">
+  <view class="mark">小蓝</view>
+  <view class="title">暂时连不上小蓝</view>
+  <view class="hint">请检查网络后重试，也可以复制网址，在浏览器中继续咨询。</view>
+  <button class="primary" bindtap="retry">重新连接</button>
+  <button class="secondary" bindtap="copyLink">复制客服网址</button>
+</view>

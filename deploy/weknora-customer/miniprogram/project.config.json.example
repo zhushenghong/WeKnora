@@ -1,0 +1,11 @@
+{
+  "description": "蓝峰晟图智能客服",
+  "projectname": "xiaolan-customer",
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "minified": true
+  }
+}
