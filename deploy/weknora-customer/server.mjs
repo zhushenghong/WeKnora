@@ -1,3 +1,4 @@
+import { accountSettings, createAccounts } from './customer-account.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -14,6 +15,7 @@ import {
   directReply,
   excelReply,
   handoff,
+  privateQuestion,
   publicPrices,
   screenAnswer,
   screenExcelAnswer,
@@ -35,6 +37,15 @@ export function settings(env, catalog) {
     TRIAL_DOCUMENT_ID: document = '',
   } = env;
   const pdf = selected === 'excel_pdf';
+  const account = accountSettings(env, pdf);
+  const provider = env.AI_DISCLOSURE || undefined;
+  if (provider && (!pdf || provider.length > 240 || /[<>\s]/u.test(provider)))
+    throw Error('请核对公开模型及备案说明');
+  const nativeContact = env.WX_CONTACT === 'true';
+  if ((env.WX_CONTACT && !['true', 'false'].includes(env.WX_CONTACT)) || (nativeContact && !pdf))
+    throw Error('微信原生客服仅适用于商品证书模式');
+  if (pdf && ((human && !/^https:\/\/(?:work|kf)\.weixin\.qq\.com\/kf\/[a-zA-Z0-9_-]+$/.test(human)) ||
+      (phone && !/^\+?\d{7,15}$/.test(phone)))) throw Error('请核对微信客服链接和备用电话');
   const excel = selected === 'excel' || pdf;
   const mode = excel ? 'trial' : selected;
   const kbs = new Set(
@@ -53,8 +64,7 @@ export function settings(env, catalog) {
       (excel ? Boolean(document) : !validId(document)) ||
       !validId(channel) ||
       !/^em_[a-zA-Z0-9_.-]{12,}$/.test(token || '') ||
-      human ||
-      phone ||
+      (!pdf && (human || phone)) ||
       catalog)
   )
     throw Error('请核对专用渠道、单个公开库和资料模式。只有手册模式需要指定文档编号。');
@@ -92,6 +102,9 @@ export function settings(env, catalog) {
     throw Error('请配置渠道、两个公开库和正式资料');
   return {
     mode,
+    account,
+    provider,
+    nativeContact,
     excel,
     pdf,
     origin,
@@ -381,10 +394,36 @@ async function weknora(cfg, session, query) {
   throw Error('incomplete');
 }
 
-// 仅小程序入口需要微信 JS-SDK 1.6.0 跳转到原生 PDF 页面。策略与资源校验共用同一摘要。
+// 仅小程序入口需要微信 JS-SDK 1.6.0 跳转到原生登录、客服和 PDF 页面。策略与资源校验共用同一摘要。
 const wechatIntegrity = 'sha384-bhnoAf0QbZ3a4P9JqPJNMlBxDP0bxxqnuRLFdwyTOUOUqCcvFKk6Jv4M+x9r+P+d';
 
+async function readBody(req) {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of req) {
+    length += chunk.length;
+    if (length > 4096) return { status: 413 };
+    chunks.push(chunk);
+  }
+  try {
+    return { body: JSON.parse(Buffer.concat(chunks).toString()) };
+  } catch {
+    return { status: 400 };
+  }
+}
+
 export function createApp(cfg) {
+  const accounts = cfg.account && createAccounts(cfg.account);
+  const contact = Boolean(cfg.human || cfg.phone);
+  function limit(key, max) {
+    const now = Date.now();
+    let rate = rates.get(key);
+    if (!rate || rate.until <= now) {
+      rate = { count: 0, until: now + 60000 };
+      rates.set(key, rate);
+    }
+    if (++rate.count > max) return Math.ceil((rate.until - now) / 1000);
+  }
   // 每次答复签发独立短链接。只在当前进程保存核准的文件对象，不接受任意文件名或文档编号。
   const links = new Map();
   function issueLink(entry) {
@@ -409,7 +448,16 @@ export function createApp(cfg) {
     const trace = randomUUID();
     const mini = req.url.startsWith('/?') &&
       new URLSearchParams(req.url.slice(2)).get('from') === 'miniprogram';
+    let saveAnswer;
     const send = (status, body, type = 'application/json') => {
+      if (saveAnswer && status === 200 && body.text) {
+        try {
+          saveAnswer(body.text);
+        } catch {
+          console.warn(JSON.stringify({ trace, reason: 'history_write' }));
+          body.historyFailed = true;
+        }
+      }
       if (cfg.mode === 'trial' && status >= 400 && body.human) {
         const text =
           {
@@ -417,7 +465,7 @@ export function createApp(cfg) {
             429: '试用请求较多，请稍后再试。',
             503: '试用服务暂时不可用，请稍后重试或与原销售人员核实。',
           }[status] || '请求无效，请刷新页面后重新提问。';
-        body = { text, human: false, conversation: null };
+        body = { text, human: contact, conversation: null };
       }
       res.writeHead(status, {
         'Content-Type': type + '; charset=utf-8',
@@ -439,6 +487,9 @@ export function createApp(cfg) {
       if (read && path === '/info')
         return send(200, {
           mode: cfg.mode,
+          provider: cfg.provider,
+          login: cfg.account?.mode,
+          nativeContact: cfg.nativeContact || undefined,
           human: cfg.human,
           phone: cfg.phone,
           prices: cfg.excel || cfg.prices ? true : undefined,
@@ -485,37 +536,39 @@ export function createApp(cfg) {
         }
         return send(200, content, type);
       }
-      if (req.method !== 'POST' || req.url !== '/ask') return send(404, {});
+      const accountRoute = accounts && ['/wx/login', '/wx/session', '/wx/history'].includes(req.url);
+      if (req.method !== 'POST' || (!accountRoute && req.url !== '/ask')) return send(404, {});
       if (!['live', 'preview', 'trial'].includes(cfg.mode)) return send(503, fallback());
-      if (req.headers.origin !== cfg.origin) return send(403, fallback());
+      // 原生 wx.request 不携带浏览器 Origin，只有登录换票可以使用此入口。
+      if (req.headers.origin !== cfg.origin && !(req.url === '/wx/login' && !req.headers.origin))
+        return send(403, fallback());
       if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
         return send(415, fallback());
-      // 只有回环上游 Nginx 能连接，必须由它覆盖 X-Real-IP，不读取客户端提供的转发链。
+      // Nginx 仅代理回环端口并覆盖真实地址。账号频率在切换网络或重新登录后仍共享。
       const ip = req.headers['x-real-ip'] || req.socket.remoteAddress;
-      const now = Date.now();
-      const entry = rates.get(ip);
-      if (!entry || entry.until <= now) rates.set(ip, { count: 0, until: now + 60000 });
-      const rate = rates.get(ip);
-      if (++rate.count > cfg.perMinute) {
+      if (accountRoute) {
+        const wait = limit(req.url + ':' + ip, req.url === '/wx/history' ? 60 : 12);
+        if (wait) {
+          res.setHeader('Retry-After', wait);
+          return send(429, {});
+        }
+        const { status, body } = await readBody(req);
+        if (status) return send(status, {});
+        return await accounts.handle(req.url, req, body, send);
+      }
+      const session = accounts?.identify(req);
+      if (!session && (cfg.account?.mode === 'required' || req.headers.authorization))
+        return send(401, { text: '请在微信小程序中重新登录后咨询。', conversation: null });
+      const seconds = limit('ip:' + ip, cfg.perMinute) ||
+        (session && limit('user:' + session.owner, cfg.perMinute));
+      if (seconds) {
         if (!cfg.pdf) return send(429, handoff('提问过于频繁，请稍后再试或联系人工。'));
-        const seconds = Math.ceil((rate.until - now) / 1000);
         res.setHeader('Retry-After', seconds);
-        // 请求未进入问答流程，省略 conversation 让页面保留原会话，便于继续选商品。
         return send(429, { text: '提问较频繁，请在 ' + seconds + ' 秒后重试。', human: false });
       }
-      const chunks = [];
-      let length = 0;
-      for await (const chunk of req) {
-        length += chunk.length;
-        if (length > 4096) return send(413, fallback());
-        chunks.push(chunk);
-      }
-      let body;
-      try {
-        body = JSON.parse(Buffer.concat(chunks).toString());
-      } catch {
-        return send(400, fallback());
-      }
+      const { status, body } = await readBody(req);
+      if (status) return send(status, fallback());
+      const now = Date.now();
       if (
         !body ||
         typeof body.text !== 'string' ||
@@ -525,11 +578,18 @@ export function createApp(cfg) {
       )
         return send(400, fallback());
       let query = body.text.trim();
+      if (body.conversation != null && typeof body.conversation !== 'string') return send(400, fallback());
+      const canContact = contact || (cfg.nativeContact && req.headers['x-xiaolan-view'] === 'mini');
+      const owner = session?.owner;
+      const existing = visitors.get(body.conversation);
+      if (existing && existing.owner !== owner)
+        return send(409, handoff('这次咨询已过期，请重新描述需求。'));
+      if (session && !privateQuestion(query)) saveAnswer = accounts.writer(session, query);
       const trial = cfg.mode === 'trial';
-      const previous = trial && body.conversation ? visitors.get(body.conversation) : null;
+      const previous = trial ? existing : null;
       const previousTopic = previous?.until > now && !previous.busy ? previous.topic : '';
       const direct = cfg.excel
-        ? excelReply(query)
+        ? excelReply(query, canContact)
         : trial
           ? trialReply(query, cfg.prices, previousTopic)
           : directReply(query, cfg.catalog);
@@ -555,7 +615,7 @@ export function createApp(cfg) {
         return send(200, { ...direct, conversation: null });
       }
       const key = body.conversation ?? randomUUID();
-      const visitor = visitors.get(key);
+      const visitor = existing;
       if (body.conversation != null && (!visitor || visitor.until <= now))
         return send(409, handoff('这次咨询已过期，请重新描述需求。'));
       if (visitor?.busy) return send(409, fallback());
@@ -572,7 +632,7 @@ export function createApp(cfg) {
         });
       if (calls >= cfg.daily || active >= cfg.concurrent || (!visitor && visitors.size >= 2000))
         return send(429, fallback());
-      const current = visitor || {};
+      const current = visitor || { owner };
       current.until = now + 1200000;
       current.busy = true;
       visitors.set(key, current);
@@ -684,7 +744,7 @@ export function createApp(cfg) {
         if (result.human) visitors.delete(key);
         return send(200, {
           ...result,
-          human: !trial && result.human,
+          human: (!trial || canContact) && result.human,
           conversation: result.human ? null : key,
         });
       } catch (error) {
@@ -707,11 +767,19 @@ export function createApp(cfg) {
     }
   });
   const sweep = setInterval(() => {
+    try {
+      accounts?.sweep();
+    } catch {
+      console.warn(JSON.stringify({ reason: 'history_cleanup' }));
+    }
     for (const map of [visitors, rates, links])
       for (const [k, v] of map) if (v.until <= Date.now() && !v.busy) map.delete(k);
   }, 60000);
   sweep.unref();
-  server.on('close', () => clearInterval(sweep));
+  server.on('close', () => {
+    clearInterval(sweep);
+    accounts?.close();
+  });
   return server;
 }
 

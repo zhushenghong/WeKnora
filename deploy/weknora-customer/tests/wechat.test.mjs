@@ -203,3 +203,56 @@ test('仅小程序入口允许加载指定摘要的微信脚本，普通网页�
   assert.ok(mini.includes("'" + pin + "'"));
   assert.doesNotMatch(await (await fetch(base + '/')).text(), /wechat-sdk-integrity/);
 });
+
+test('微信登录须主动同意，只在网关换取一次性票据，重试和分享不复用票据', () => {
+  let login, request;
+  const page = load('chat', {
+    login(opts) { login = opts; },
+    request(opts) { request = opts; },
+  });
+  page.onLoad({ view: 'login', ticket: 'b'.repeat(64) });
+  assert.equal(login, undefined);
+  assert.equal(page.data.src, origin + '/?from=miniprogram');
+  page.login();
+  assert.ok(login.timeout > 0);
+  login.success({ code: 'wechat_code' });
+  assert.equal(request.url, origin + '/wx/login');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.data.code, 'wechat_code');
+  assert.ok(request.timeout > 0);
+  request.success({ statusCode: 200, data: { ticket: 'a'.repeat(64) } });
+  assert.equal(page.data.src, origin + '/?from=miniprogram#ticket=' + 'a'.repeat(64));
+  assert.equal(page.data.view, 'chat');
+  assert.equal(page.onShareAppMessage().path, '/pages/chat/index');
+  page.onError();
+  page.retry();
+  assert.equal(page.data.src, origin + '/?from=miniprogram');
+  assert.equal(page.data.view, 'login');
+});
+
+test('微信换票失败时不跳转，离开原生登录页后不处理回调', () => {
+  let request, aborted = false;
+  const page = load('chat', {
+    login(opts) { opts.success({ code: 'wechat_code' }); },
+    request(opts) { request = opts; return { abort() { aborted = true; } }; },
+  });
+  page.onLoad({ view: 'login' });
+  page.login();
+  request.success({ statusCode: 200, data: { ticket: '?other' } });
+  assert.match(page.data.notice, /重试/);
+  assert.equal(page.data.pending, false);
+  page.login();
+  page.onUnload();
+  request.success({ statusCode: 200, data: { ticket: 'b'.repeat(64) } });
+  assert.equal(aborted, true);
+  assert.equal(page.data.view, 'login');
+});
+
+test('人工页只用微信原生客服，不接收外部跳转地址或客户资料', () => {
+  const page = load('chat');
+  page.onLoad({ view: 'service', url: 'https://other.example' });
+  assert.equal(page.data.view, 'service');
+  assert.equal(page.data.src, origin + '/?from=miniprogram');
+  assert.match(source('pages/chat/index.wxml'), /open-type="contact"/);
+  assert.doesNotMatch(source('pages/chat/index.wxml'), /getPhoneNumber|session-from/);
+});

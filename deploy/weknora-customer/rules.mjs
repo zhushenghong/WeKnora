@@ -209,13 +209,18 @@ function excelPrivate(text) {
 }
 
 // 目录标价、预算和差价需要结合配置一起查，只有实时业务和个人信息在本地处理。
-export function excelReply(query) {
+// 用于销售转接的个人订单问题也不进入咨询历史。
+export const privateQuestion = query =>
+  excelPrivate(priceKey(query)) || /订单|运单|物流|退款进度|我的退款|我的快递/u.test(priceKey(query));
+
+export function excelReply(query, contact = false) {
   const text = priceKey(query);
   if (excelPrivate(text)) return say('请勿输入个人信息、订单资料或密钥。请去掉敏感信息后重新提问。');
   if (/订单|运单|物流|退款进度|我的退款|我的快递|人工|找销售|客服/u.test(text))
-    return say('试用页暂不提供在线转接或订单查询，请与原销售人员核实。');
+    return contact ? handoff('请点「联系人工」咨询销售或售后。请勿在这里发送订单资料。')
+      : say('试用页暂不提供在线转接或订单查询，请与原销售人员核实。');
   if (/库存|现货|[有没缺断余]货|货源|售罄|到货|发货|送达|交期|配送|送到|下单|留一台|到店|自提|提货|到手|实时|优惠|折扣|打折|几折|特价|底价|便宜点|成交|批发|利润|毛利|成本价|含税|内部价|渠道价|经销价|供货价|进货价|拿货价|返利|返点|实价|促销|stock|最低能|报价单|报个价|(?:今天|现在|最新).{0,18}(?:价|多少钱|能买|多少元)/u.test(text))
-    return say('实时报价、优惠、库存和交期请与原销售人员核实。');
+    return contact ? handoff() : say('实时报价、优惠、库存和交期请与原销售人员核实。');
   if (/^(你好|您好|在吗|hi|hello)$/u.test(text))
     return say('您好，我是小蓝！发来型号或商品编码，就可以查参考价、看配置，也可以一起比较两款电脑。');
   return null;

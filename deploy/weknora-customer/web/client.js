@@ -69,16 +69,19 @@ function setBusy(pending) {
   busy = pending;
   send.disabled = busy || !input.value.trim();
   get('more').disabled = busy;
-  get('reset').disabled = busy;
+  get('reset').disabled = get('account').disabled = busy;
   for (const button of get('choices').children) button.disabled = busy;
 }
 function contact() {
   const canOpen = Boolean(info.human);
-  get('tip').textContent = canOpen
+  get('native-service').hidden = !nativeService();
+  get('tip').textContent = canOpen || nativeService()
     ? '请在微信客服中发送型号、配置和数量。这里的对话不会自动转发。'
-    : demo
-      ? '演示页不会联系真实客服。正式接入后，这里会打开公司的微信客服，并显示备用电话。'
-      : '客服入口暂未连接，请通过原咨询渠道联系销售人员。';
+    : info.phone
+      ? '请致电销售人员核实型号、配置和数量。'
+      : demo
+        ? '演示页不会联系真实客服。正式接入后，这里会打开公司的微信客服，并显示备用电话。'
+        : '客服入口暂未连接，请通过原咨询渠道联系销售人员。';
   get('weixin').hidden = !canOpen;
   if (canOpen) get('weixin').href = info.human;
   get('phone').hidden = !info.phone;
@@ -89,9 +92,14 @@ function contact() {
   if (get('help').showModal) get('help').showModal();
   else get('help').setAttribute('open', '');
 }
-// 只在微信小程序里点击证书时加载 SDK，脚本失败不影响聊天和普通浏览器下载。
+// 仅小程序的原生功能按需加载 SDK，普通浏览器直接使用网页。
 const wechatPin = document.querySelector('meta[name="wechat-sdk-integrity"]')?.content;
-let sdkReady;
+const inWeChat = () => Boolean(wechatPin &&
+  (window.__wxjs_environment === 'miniprogram' || /miniProgram/i.test(navigator.userAgent)));
+const nativeService = () => info.nativeContact && inWeChat();
+const hasContact = () => Boolean(info.human || info.phone || nativeService());
+let sdkReady, loginToken;
+
 function wechatBridge() {
   if (sdkReady) return sdkReady;
   sdkReady = new Promise((resolve, reject) => {
@@ -181,8 +189,7 @@ function appendCertificate(bubble, item) {
   const watts = item.watts?.length ? ' · ' + item.watts.join('W、') + 'W' : '';
   card.querySelector('.serial').textContent = '编号 ' + item.number + watts;
   // 微信环境标志有时晚于首屏脚本就绪，在实际渲染证书时判断。
-  const inMini = wechatPin &&
-    (window.__wxjs_environment === 'miniprogram' || /miniProgram/i.test(navigator.userAgent));
+  const inMini = inWeChat();
   // 路径和动作固定在本站，不跳转到模型生成的地址。
   for (const action of ['preview', 'download']) {
     const link = card.querySelector('.' + action);
@@ -214,7 +221,7 @@ function appendChoices(bubble, choices) {
 }
 
 function line(text, mine = false, human = false, attachments = [], choices) {
-  if (!mine && ['preview', 'trial', 'unavailable'].includes(info.mode) && human) {
+  if (!mine && !hasContact() && ['preview', 'trial', 'unavailable'].includes(info.mode) && human) {
     text = '试用服务暂时不可用，请稍后再试或与原销售人员核实。';
     human = false;
   }
@@ -242,18 +249,26 @@ function line(text, mine = false, human = false, attachments = [], choices) {
 }
 async function request(url, body) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), info.excel && body ? 42000 : 18000);
+  const timer = setTimeout(() => controller.abort(), info.excel && url === '/ask' ? 42000 : 18000);
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (loginToken) headers.Authorization = 'Bearer ' + loginToken;
+    if (nativeService()) headers['X-Xiaolan-View'] = 'mini';
     const response = await fetch(url, {
       signal: controller.signal,
       cache: 'no-store',
       ...(body
-        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        ? { method: 'POST', headers, redirect: 'error', body: JSON.stringify(body) }
         : {}),
     });
-    if (response.status === 429 && !response.headers.get('content-type')?.includes('application/json'))
+    if (url === '/ask' && response.status === 429 && !response.headers.get('content-type')?.includes('application/json'))
       return { text: '提问过于频繁，请稍后再试。', human: false };
     const result = await response.json();
+    if (response.status === 401) {
+      signedOut();
+      throw Error('登录过期');
+    }
+    if (url !== '/ask' && !response.ok) throw Error('暂时无法连接');
     if (response.status === 409) conversation = null;
     if (!response.ok && !result.text) throw Error('暂时无法咨询');
     return result;
@@ -264,6 +279,7 @@ async function request(url, body) {
 async function ask(raw, keepDraft = false, display) {
   const text = raw.trim();
   if (!text || busy || get('form').hidden) return;
+  if (info.login === 'required' && !loginToken) return showAccount();
   // 点击推荐问题时保留客户尚未发送的草稿。
   if (!keepDraft) input.value = '';
   // 选项编号只在当前追问有效，历史卡片不得再次提交。
@@ -281,7 +297,9 @@ async function ask(raw, keepDraft = false, display) {
     if (!result.text) throw Error('暂时无法咨询');
     waiting.remove();
     line(result.text, false, result.human, result.attachments, result.choices);
-  } catch {
+    if (result.historyFailed) line('本次问答未能保存到咨询历史。');
+  } catch (error) {
+    if (error.message === '登录过期') return showAccount('登录已过期。');
     conversation = null;
     waiting.remove();
     line('服务暂时不可用，请稍后再试或联系人工。', false, true);
@@ -314,7 +332,116 @@ get('reset').onclick = () => {
   get('reset').hidden = true;
   content.scrollTop = 0;
 };
+function updateAccount() {
+  get('account').hidden = !info.login || (!inWeChat() && info.login !== 'required');
+  const title = loginToken ? '咨询历史' : '微信登录';
+  get('account').querySelector('span').textContent = title;
+  get('account').setAttribute('aria-label', title);
+  get('profile-heading').textContent = title;
+  get('welcome-account').hidden = get('account').hidden;
+  get('welcome-account').textContent = loginToken ? '查看咨询历史与记录设置' :
+    info.login === 'required' ? '微信登录后咨询' : '微信登录，查看咨询历史';
+}
+function signedOut() {
+  loginToken = null;
+  get('reset').onclick();
+  get('entries').replaceChildren();
+  updateAccount();
+}
+async function openNative(view, target) {
+  try {
+    const bridge = await wechatBridge();
+    if (!window.WeixinJSBridge) throw Error();
+    const method = view === 'login' ? 'redirectTo' : 'navigateTo';
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(reject, 6000);
+        bridge[method]({ url: '/pages/chat/index?view=' + view, success: resolve, fail: reject });
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    get(target).textContent = '暂时无法打开，请从微信小程序重新进入。';
+  }
+}
+function showAccount(message = '') {
+  updateAccount();
+  if (!get('profile').open) get('profile').showModal();
+  get('entries').replaceChildren();
+  for (const id of ['record', 'erase', 'sign-in', 'sign-out']) get(id).hidden = true;
+  if (loginToken) return changeHistory('list');
+  get('sign-in').hidden = !inWeChat();
+  get('account-status').textContent = message + (inWeChat()
+    ? '登录后可查看以往的咨询并选择是否保存新问答。无需手机号。登录会重新打开咨询页，本页对话和草稿将清空。'
+    : '请在蓝峰晟图微信小程序中登录后咨询。');
+}
+let changingHistory = false;
+async function changeHistory(action) {
+  if (changingHistory) return;
+  changingHistory = true;
+  const status = get('account-status');
+  status.textContent = '正在更新…';
+  const buttons = get('profile').querySelectorAll('button');
+  for (const button of buttons) button.disabled = true;
+  try {
+    const result = await request('/wx/history', { action });
+    if (result.signedOut) {
+      signedOut();
+      get('profile').close();
+      return;
+    }
+    const { recording, entries } = result;
+    status.textContent = (recording ? '本次登录已开启记录。' : '当前未保存新问答。') +
+      '开启后保留 30 天内最近 50 条，证书链接需重新查询。' +
+      (entries.length ? '' : '\n暂无历史问答。');
+    get('sign-out').hidden = get('record').hidden = false;
+    get('erase').hidden = !entries.length;
+    get('record').textContent = recording ? '暂停记录' : '开启本次记录';
+    get('record').onclick = () => changeHistory(recording ? 'pause' : 'enable');
+    get('entries').replaceChildren();
+    for (const item of entries) {
+      const row = document.createElement('article');
+      const time = document.createElement('time');
+      const question = document.createElement('strong');
+      const answer = document.createElement('p');
+      time.textContent = new Date(item.asked).toLocaleString('zh-CN');
+      question.textContent = item.question;
+      answer.textContent = item.answer;
+      row.append(time, question, answer);
+      get('entries').append(row);
+    }
+  } catch (error) {
+    if (!loginToken) showAccount('登录已过期。');
+    else {
+      get('sign-out').hidden = false;
+      status.textContent = '未能确认操作结果，请稍后重新打开咨询历史。';
+    }
+  } finally {
+    changingHistory = false;
+    for (const button of buttons) button.disabled = false;
+  }
+}
+get('account').onclick = get('welcome-account').onclick = () => showAccount();
+get('privacy-link').onclick = get('about').onclick;
+get('profile').oncancel = event => { if (changingHistory) event.preventDefault(); };
+get('profile').onclose = () => get('entries').replaceChildren();
+get('sign-in').onclick = () => openNative('login', 'account-status');
+get('sign-out').onclick = () => changeHistory('logout');
+get('erase').onclick = () => {
+  if (window.confirm('清空此微信账号的小蓝历史并停止记录？操作不可撤销，不会删除上游服务记录。'))
+    changeHistory('clear');
+};
+get('native-service').onclick = () => openNative('service', 'tip');
+get('privacy-contact').onclick = () => {
+  get('details').close();
+  contact();
+};
+
 async function init() {
+  let ticket = /^#ticket=([a-f0-9]{64})$/.exec(location.hash)?.[1];
+  if (ticket) window.history.replaceState(null, '', location.pathname + location.search);
   try {
     info = demo ? { mode: 'demo' } : await request('/info');
   } catch {
@@ -329,35 +456,66 @@ async function init() {
     preview: '浏览器试用',
   };
   get('badge').textContent = modes[info.mode] || '暂不可用';
-  get('contact').hidden = !demo && !info.human;
+  get('contact').hidden = !demo && !hasContact();
+  get('privacy-contact').hidden = !hasContact();
+  get('identity-note').hidden = !info.login;
+  if (info.provider) {
+    get('provider').hidden = false;
+    get('provider').textContent = info.provider;
+  }
+  if (wechatPin && (info.login || info.nativeContact) && !inWeChat()) {
+    // 部分微信版本在网页初始化后才注入环境标志，等桥接就绪再判断登录和客服入口。
+    await new Promise(resolve => {
+      const ready = () => {
+        clearTimeout(timer);
+        document.removeEventListener('WeixinJSBridgeReady', ready);
+        resolve();
+      };
+      const timer = setTimeout(ready, 1500);
+      document.addEventListener('WeixinJSBridgeReady', ready);
+    });
+    get('contact').hidden = get('privacy-contact').hidden = !hasContact();
+  }
+  if (info.login && inWeChat() && ticket) {
+    try {
+      const result = await request('/wx/session', { ticket });
+      if (!/^[a-f0-9]{64}$/.test(result.token)) throw Error('登录过期');
+      loginToken = result.token;
+    } catch {
+      showAccount('登录凭证已失效，请重新登录。');
+    }
+  }
+  updateAccount();
+  ticket = null;
   if (info.mode === 'trial') {
     get('intro').querySelector('p').textContent = '选联想电脑、比配置、挑显示器，尽管问我吧！';
     input.placeholder = info.prices ? '输入型号或编码，查价、比配置…' : '输入型号或商品编码，问问小蓝…';
     get('note').textContent = info.prices
       ? '发完整型号或商品编码，例如“F0K20050CD 多少钱？”。电脑显示零售参考价，显示器标明代理参考价。实际成交价、库存和交期请与销售人员核实。'
       : '小蓝可以帮你比较联想电脑和显示器的配置，也能查询部分机型的保修与上门服务。报价、库存和交期请与原销售人员核实。';
-    get('privacy').textContent = info.excel
+    get('reminder').textContent = info.excel
       ? 'AI 根据公开商品表回答，价格仅供参考。请勿输入个人信息。'
       : '云端 AI 根据公开参数回答，请勿输入个人信息。';
   }
   if (info.certificates) {
     input.placeholder = '说个商品名、尺寸或配置，问问小蓝…';
     get('note').textContent = '记不清型号也可以说“小新 27 寸”，我会帮您确认。核对具体设备的证书时，可能还需确认铭牌功率。匹配的证书可预览或下载。实际成交价、库存和交期请与销售人员核实。';
-    get('privacy').textContent = 'AI 根据公开商品表和证书回答，请勿输入个人信息。';
+    get('reminder').textContent = 'AI 生成，仅供参考。请勿输入个人信息。';
     trialExamples[0][3] = ['service', '查询证书', '小新 24-ILL 的|3C 证书'];
   }
   if (demo || info.mode === 'preview') {
     examples[0][1][2] = '轻行 A14 16G 和 轻行 A14 32G 对比';
     get('note').textContent =
       '这是虚构机型演示。试试比较轻行 A14 的两个版本。报价和库存请与原销售人员核实。';
-    get('privacy').textContent = '仅用虚构资料，不调用云模型。请勿输入个人信息。';
+    get('reminder').textContent = '仅用虚构资料，不调用云模型。请勿输入个人信息。';
   }
   if (['trial', 'live'].includes(info.mode)) {
+    get('policy').textContent = '蓝峰晟图使用网络地址限制访问频率。为查找资料并生成答复，问题和相关商品资料可能发送至知识库及云端模型服务，服务方可能保留处理记录。联系人工时不会自动转发对话。';
     get('data-note').textContent =
-      '问题可能由云端 AI 处理并保留记录。请勿输入个人信息、密码或订单资料。重新咨询会清空本页对话。';
+      '请勿输入个人信息、密码或订单资料。重新咨询只清空本页对话。';
   }
   if (info.mode === 'live')
-    get('privacy').textContent = '部分问题由云端 AI 处理。请勿输入个人信息或订单资料。';
+    get('reminder').textContent = '部分问题由云端 AI 处理。请勿输入个人信息或订单资料。';
   if (['demo', 'live', 'preview', 'trial'].includes(info.mode)) {
     askExamples();
     get('faq').hidden = false;

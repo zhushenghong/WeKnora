@@ -1032,3 +1032,34 @@ dialog button {
   opacity: .75;
 }
 .products .alternative:disabled { display: none; }
+
+#details, #profile { max-height: 82vh; overscroll-behavior: contain; }
+#details h3 { font-size: 16px; margin: 18px 0 0; }
+#profile .quiet, #privacy-contact { color: var(--blue); background: #edf4ff; }
+#profile button:disabled { opacity: .55; }
+#entries article { padding: 18px 0 4px; border-bottom: 1px solid #e1ebfa; overflow-wrap: anywhere; }
+#entries time { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+#entries p { white-space: pre-wrap; }
+#account-status { white-space: pre-line; }
+@media (max-width: 430px) {
+  .brand:has(+ .actions #account:not([hidden])) #badge { display: none; }
+}
+@media (max-width: 360px) {
+  .brand:has(+ .actions #account:not([hidden])) svg { display: none; }
+}
+
+#privacy-link { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+#welcome-account {
+  margin-top: 12px;
+  padding: 8px 18px;
+  color: var(--blue);
+  background: #ffffffdf;
+  border-radius: 22px;
+  box-shadow: 0 4px 16px #1457e71c;
+  font-size: 14px;
+  font-weight: 600;
+}
+#intro:has(#welcome-account:not([hidden])) .xiaolan { width: min(335px, 31dvh, 60vw); }
+@media (max-height: 740px) {
+  #intro:has(#welcome-account:not([hidden])) .xiaolan { width: min(200px, 22dvh); }
+}

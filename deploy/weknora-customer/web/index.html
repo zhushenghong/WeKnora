@@ -133,6 +133,10 @@
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 14v-3a9 9 0 0 1 18 0v6q0 4-7 4M3 11h4v7H5q-2 0-2-2Zm18 0h-4v6h4"/></svg>
         <span>联系人工</span>
       </button>
+      <button id="account" hidden aria-label="微信登录" aria-haspopup="dialog">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>
+        <span>微信登录</span>
+      </button>
       <button id="about" aria-label="服务说明" aria-haspopup="dialog">
         <svg class="icon" aria-hidden="true"><use href="#info"/></svg><span>服务说明</span>
       </button>
@@ -176,6 +180,7 @@
         <path d="M3 12Q73-6 182 5Q192 7 182 10Q92 5 10 16Q1 16 3 12Z" fill="#ffca33"/>
       </svg></span>！</h1>
       <p>选电脑、比配置、问售后，尽管问我吧！</p>
+      <button id="welcome-account" hidden aria-haspopup="dialog">微信登录</button>
     </section>
     <section id="chat" aria-live="polite" aria-label="咨询记录" role="log"></section>
   </main>
@@ -202,11 +207,12 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.5 2.7a1.1 1.1 0 0 0-1.2-.2L2.8 10c-1.2.5-1.1 2.1.1 2.5l6 2 7.2-7.1a.45.45 0 0 1 .65.62L10 15.6l2 5.8c.4 1.1 2 1.2 2.5 0l7.3-17.5a1.1 1.1 0 0 0-.3-1.2Z"/></svg>
       </button>
     </form>
-    <small id="privacy">请勿输入个人信息或订单资料。</small>
+    <small id="privacy"><span id="reminder">请勿输入个人信息或订单资料。</span><button id="privacy-link" aria-haspopup="dialog">隐私说明</button></small>
   </footer>
 </div>
 <dialog id="help" aria-labelledby="help-title">
   <h2 id="help-title">联系人工</h2><p id="tip"></p>
+  <button id="native-service" hidden>在小程序中联系客服</button>
   <a id="weixin" hidden>打开微信客服</a><a id="phone" hidden></a>
   <button id="close">返回咨询</button>
 </dialog>
@@ -214,7 +220,22 @@
   <h2 id="details-title">蓝峰晟图智能客服</h2>
   <p id="note">小蓝可以帮你选电脑、比较配置，解答开票、质保和退换货问题。</p>
   <p id="data-note">请勿提供姓名、手机号、订单号或其他个人信息。</p>
+  <h3>隐私与数据使用</h3>
+  <p id="policy">蓝峰晟图使用网络地址限制访问频率。请只提供公开商品信息。</p>
+  <p id="identity-note" hidden>微信登录使用处理过的用户标识区分客户并限制提问次数，无需手机号。登录有效期 2 小时。主动开启后保留最近 30 天内的 50 条问答，可在「咨询历史」暂停或清空。清空仅删除小蓝历史，不影响上游服务记录。</p>
+  <p id="provider" hidden></p>
+  <button id="privacy-contact" hidden>联系人工处理隐私请求</button>
   <form method="dialog"><button>知道了</button></form>
+</dialog>
+<dialog id="profile" aria-labelledby="profile-heading">
+  <h2 id="profile-heading">微信登录</h2>
+  <p id="account-status" role="status"></p>
+  <button id="sign-in" hidden>前往微信登录</button>
+  <button id="record" hidden>开启本次记录</button>
+  <button id="erase" class="quiet" hidden>清空并停止记录</button>
+  <button id="sign-out" class="quiet" hidden>退出登录</button>
+  <section id="entries" aria-label="历史问答"></section>
+  <form method="dialog"><button class="quiet">返回咨询</button></form>
 </dialog>
 <template id="certificate-template">
   <section class="certificate" aria-label="证书原件">

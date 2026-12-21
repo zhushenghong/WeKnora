@@ -79,7 +79,7 @@ const trial = {
   BACKUP_PHONE: '',
 };
 const mergedId = '12345678-1234-1234-1234-123456789012';
-async function harness(t, mode = 'live', fixture) {
+async function harness(t, mode = 'live', fixture, account) {
   const spreadsheet = ['excel', 'excel_pdf'].includes(mode);
   let fresh = 0;
   const seen = [];
@@ -237,7 +237,7 @@ async function harness(t, mode = 'live', fixture) {
           },
           null,
         );
-  const cfg = { ...opts, upstream, timeout: spreadsheet ? 10000 : 3000, perMinute: 100 };
+  const cfg = { ...opts, account, upstream, timeout: spreadsheet ? 10000 : 3000, perMinute: 100 };
   const base = await listen(createApp(cfg), t);
   const request = async (body, origin = env.SITE_ORIGIN) => {
     const r = await fetch(base + '/ask', {
@@ -782,4 +782,35 @@ test('商品和证书试用允许每分钟连续问 20 次，超限提示剩余�
   const retry = await ask();
   assert.equal(retry.status, 200);
   await retry.json();
+});
+
+test('登录用户的模型会话只允许本人追问，其他访客不能读取或重置', async t => {
+  const { base, prompts } = await harness(t, 'excel_pdf', undefined, {
+    mode: 'optional', appid: 'test', key: 't'.repeat(64), file: ':memory:',
+    exchange: async (_, code) => 'example_openid_' + code,
+  });
+  const post = (url, data, token) => fetch(base + url, {
+    method: 'POST', body: JSON.stringify(data),
+    headers: { origin: env.SITE_ORIGIN, 'content-type': 'application/json',
+      ...(token ? { authorization: 'Bearer ' + token } : {}) },
+  });
+  const login = async code => {
+    const ticket = await (await post('/wx/login', { code })).json();
+    return (await (await post('/wx/session', ticket)).json()).token;
+  };
+  const a = await login('first_user'), b = await login('second_user');
+  await post('/wx/history', { action: 'enable' }, a);
+  const { conversation } = await (await post('/ask', { text: '差价和配置' }, a)).json();
+  assert.ok(conversation);
+  for (const token of [b, undefined]) {
+    for (const text of ['内存呢', '你好'])
+      assert.equal((await post('/ask', { text, conversation }, token)).status, 409);
+  }
+  assert.equal(prompts.length, 1);
+  assert.equal((await post('/ask', { text: '内存呢', conversation }, a)).status, 200);
+  assert.match(prompts.at(-1), /差价和配置/);
+  const { entries } = await (await post('/wx/history', { action: 'list' }, a)).json();
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].question, '内存呢');
+  assert.doesNotMatch(JSON.stringify(entries), /private-|上次问的是|kb_id/);
 });

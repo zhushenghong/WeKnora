@@ -13,7 +13,7 @@ fi
 case "${1:-}" in --check|--customer|'') ;; *) echo "sh start.sh [--check | --customer]" >&2; exit 2 ;; esac
 unset DB_PASSWORD REDIS_PASSWORD JWT_SECRET SYSTEM_AES_KEY SYSTEM_SIGNING_KEY ADMIN_EMAIL REGISTRY_PREFIX
 unset DISABLE_REGISTRATION MODE HUMAN_URL BACKUP_PHONE SITE_ORIGIN PUBLIC_KBS CHANNEL_ID EMBED_TOKEN COMPOSE_PROJECT_NAME
-unset TRIAL_DOCUMENT_ID
+unset TRIAL_DOCUMENT_ID WX_LOGIN WX_APP_ID WX_APP_SECRET WX_HISTORY_KEY WX_CONTACT AI_DISCLOSURE
 if [ ! -f .env ]; then
     if [ -e published ] || [ "${1:-}" = '--customer' ]; then
         echo "目录已使用，请从加密备份恢复 .env，禁止重建密钥。" >&2
@@ -38,7 +38,7 @@ if [ ! -f .env ]; then
             value=$(openssl rand -hex "$size")
             printf '%s=%s\n' "$key" "$value" >> .env
         done
-        printf '%s\n' 'DISABLE_REGISTRATION=false' 'MODE=setup' 'SITE_ORIGIN=https://kf.booksee.top' 'HUMAN_URL=' 'BACKUP_PHONE=' 'CHANNEL_ID=' 'PUBLIC_KBS=' 'EMBED_TOKEN=' >> .env
+        printf '%s\n' 'DISABLE_REGISTRATION=false' 'MODE=setup' 'SITE_ORIGIN=https://kf.booksee.top' 'HUMAN_URL=' 'BACKUP_PHONE=' 'WX_LOGIN=off' 'WX_CONTACT=false' 'WX_APP_ID=' 'WX_APP_SECRET=' 'WX_HISTORY_KEY=' 'AI_DISCLOSURE=' 'CHANNEL_ID=' 'PUBLIC_KBS=' 'EMBED_TOKEN=' >> .env
     )
 fi
 chmod 600 .env
@@ -75,13 +75,33 @@ if grep -Eq '^MODE=(trial|excel|excel_pdf)$' .env; then
         exit 1
     fi
     grep -Eq '^PUBLIC_KBS=[a-zA-Z0-9_-]{1,100}$' .env || { echo 'AI 试用只允许一个公开库' >&2; exit 1; }
-    if grep -Eq '^(HUMAN_URL|BACKUP_PHONE)=.' .env; then
+    if ! grep -qx 'MODE=excel_pdf' .env && grep -Eq '^(HUMAN_URL|BACKUP_PHONE)=.' .env; then
         echo 'AI 试用请清空联系方式' >&2
         exit 1
     fi
 elif grep -Eq '^TRIAL_DOCUMENT_ID=.' .env; then
     echo '非 AI 试用模式请清空手册 ID' >&2
     exit 1
+fi
+if grep -qx 'MODE=excel_pdf' .env; then
+    if grep -Eq '^HUMAN_URL=.' .env; then
+        grep -Eq '^HUMAN_URL=https://(work|kf)\.weixin\.qq\.com/kf/[a-zA-Z0-9_-]+$' .env || { echo '请核对微信客服链接' >&2; exit 1; }
+    fi
+    if grep -Eq '^BACKUP_PHONE=.' .env; then
+        grep -Eq '^BACKUP_PHONE=\+?[0-9]{7,15}$' .env || { echo '请核对公开电话' >&2; exit 1; }
+    fi
+elif grep -Eq '^(WX_CONTACT=true|WX_LOGIN=(optional|required)|AI_DISCLOSURE=.)' .env; then
+    echo '微信登录、原生客服和模型说明仅用于商品证书模式' >&2; exit 1
+fi
+if grep -E '^WX_CONTACT=.' .env | grep -Evq '^WX_CONTACT=(true|false)$'; then
+    echo '请核对微信客服开关' >&2; exit 1
+fi
+if grep -Eq '^WX_LOGIN=(optional|required)$' .env; then
+    grep -Eq '^WX_APP_ID=wx[a-f0-9]{16}$' .env &&
+    grep -Eq '^WX_APP_SECRET=[a-zA-Z0-9_-]{32,128}$' .env &&
+    grep -Eq '^WX_HISTORY_KEY=[a-fA-F0-9]{64}$' .env || { echo '请核对微信应用凭据和历史记录密钥' >&2; exit 1; }
+elif grep -Eq '^WX_(APP_ID|APP_SECRET|HISTORY_KEY)=.' .env || grep -E '^WX_LOGIN=.' .env | grep -Evq '^WX_LOGIN=off$'; then
+    echo '关闭登录请清空微信应用凭据和历史记录密钥，并另行安全备份' >&2; exit 1
 fi
 if grep -qx 'MODE=live' .env; then
     test -s published/catalog.json || { echo '请先准备正式目录' >&2; exit 1; }

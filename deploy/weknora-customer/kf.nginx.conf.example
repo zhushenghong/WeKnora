@@ -35,6 +35,10 @@ server {
         limit_req_status 429;
         proxy_pass http://127.0.0.1:18681;
     }
+    location ~ ^/wx/(login|session|history)$ {
+        access_log off;
+        proxy_pass http://127.0.0.1:18681;
+    }
     location = /ask {
         proxy_read_timeout 40s;
         # 允许第 21 次请求到达网关，返回本轮剩余等待秒数。
