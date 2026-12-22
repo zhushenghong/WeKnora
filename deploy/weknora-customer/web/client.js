@@ -339,7 +339,7 @@ function updateAccount() {
   get('account').setAttribute('aria-label', title);
   get('profile-heading').textContent = title;
   get('welcome-account').hidden = get('account').hidden;
-  get('welcome-account').textContent = loginToken ? '查看咨询历史与记录设置' :
+  get('welcome-account').textContent = loginToken ? '查看今日额度与咨询历史' :
     info.login === 'required' ? '微信登录后咨询' : '微信登录，查看咨询历史';
 }
 function signedOut() {
@@ -366,15 +366,33 @@ async function openNative(view, target) {
     get(target).textContent = '暂时无法打开，请从微信小程序重新进入。';
   }
 }
+function showQuota(usage) {
+  get('quota').hidden = !usage;
+  get('quota').querySelector('details').open = false;
+  for (const id of ['quota-calls', 'quota-tokens', 'quota-used', 'quota-held', 'quota-account'])
+    get(id).textContent = '';
+  if (!usage) return;
+  const number = n => n.toLocaleString('zh-CN');
+  get('quota-calls').textContent = number(usage.remainingCalls) + ' / ' + number(usage.userCalls);
+  get('quota-tokens').textContent = number(usage.remainingTokens) + ' / ' + number(usage.userTokens);
+  get('quota-used').textContent = '已上报 ' + number(usage.total) + ' Token' +
+    (usage.total === usage.input + usage.output
+      ? '（输入 ' + number(usage.input) + '，输出 ' + number(usage.output) + '）' : '（含仅上报总数的问答）');
+  get('quota-held').hidden = !usage.held;
+  if (usage.held) get('quota-held').textContent =
+    usage.unknown + ' 次用量待确认，暂占 ' + number(usage.held) + ' Token，未上报的占用到零点释放。';
+  get('quota-account').textContent = usage.account;
+}
 function showAccount(message = '') {
   updateAccount();
+  showQuota();
   if (!get('profile').open) get('profile').showModal();
   get('entries').replaceChildren();
   for (const id of ['record', 'erase', 'sign-in', 'sign-out']) get(id).hidden = true;
   if (loginToken) return changeHistory('list');
   get('sign-in').hidden = !inWeChat();
   get('account-status').textContent = message + (inWeChat()
-    ? '登录后可查看以往的咨询并选择是否保存新问答。无需手机号。登录会重新打开咨询页，本页对话和草稿将清空。'
+    ? '登录后可查看今日额度和咨询历史，自行选择是否保存新问答。无需手机号。登录会重新打开咨询页，本页对话和草稿将清空。'
     : '请在蓝峰晟图微信小程序中登录后咨询。');
 }
 let changingHistory = false;
@@ -392,6 +410,7 @@ async function changeHistory(action) {
       get('profile').close();
       return;
     }
+    showQuota(result.quota);
     const { recording, entries } = result;
     status.textContent = (recording ? '本次登录已开启记录。' : '当前未保存新问答。') +
       '开启后保留 30 天内最近 50 条，证书链接需重新查询。' +
@@ -426,7 +445,10 @@ async function changeHistory(action) {
 get('account').onclick = get('welcome-account').onclick = () => showAccount();
 get('privacy-link').onclick = get('about').onclick;
 get('profile').oncancel = event => { if (changingHistory) event.preventDefault(); };
-get('profile').onclose = () => get('entries').replaceChildren();
+get('profile').onclose = () => {
+  get('entries').replaceChildren();
+  showQuota();
+};
 get('sign-in').onclick = () => openNative('login', 'account-status');
 get('sign-out').onclick = () => changeHistory('logout');
 get('erase').onclick = () => {

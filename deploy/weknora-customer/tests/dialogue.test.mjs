@@ -66,7 +66,7 @@ async function gateway(t) {
       { response_type: 'tool_result', data: { tool_name: 'knowledge_search', success: true, search_source: 'knowledge', web_count: 0 } },
       { response_type: 'references', knowledge_references: fixture.refs },
       { response_type: 'answer', content: fixture.answer },
-      { response_type: 'complete', done: true },
+      { response_type: 'complete', done: true, usage: { prompt_tokens: 500, completion_tokens: 100, total_tokens: 600 } },
     ]) res.write('data: ' + JSON.stringify(event) + '\n\n');
     res.end();
   }), t);

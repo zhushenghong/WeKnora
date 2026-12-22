@@ -1,7 +1,7 @@
 <view wx:if="{{view === 'login'}}" class="panel">
   <view class="mark">小蓝</view>
   <view class="title">微信快捷登录</view>
-  <view class="hint">蓝峰晟图使用微信用户标识建立 2 小时会话并限制提问频率，不获取手机号。咨询记录默认关闭，登录后可自行开启。问题可能由云端 AI 处理，请勿输入个人信息。</view>
+  <view class="hint">蓝峰晟图使用微信用户标识建立 2 小时会话，按账号记录最近 30 个自然日的请求次数和 Token 用量，用于限制频率和管理额度。无需手机号。咨询记录默认关闭，登录后可自行开启。问题可能由云端 AI 处理，请勿输入个人信息。</view>
   <view wx:if="{{notice}}" class="hint">{{notice}}</view>
   <button class="primary" loading="{{pending}}" disabled="{{pending}}" bindtap="login">同意并登录</button>
   <button class="secondary" disabled="{{pending}}" bindtap="back">返回咨询</button>

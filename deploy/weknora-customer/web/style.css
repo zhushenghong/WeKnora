@@ -1063,3 +1063,18 @@ dialog button {
 @media (max-height: 740px) {
   #intro:has(#welcome-account:not([hidden])) .xiaolan { width: min(200px, 22dvh); }
 }
+
+#quota {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid #d7e7ff;
+  border-radius: 18px;
+  background: linear-gradient(120deg, #edf7ff, #f1f3ff);
+}
+#quota > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+#quota .balance { margin: 12px 0; flex-wrap: wrap; }
+#quota .balance strong { display: block; color: var(--blue); font-size: 16px; font-variant-numeric: tabular-nums; }
+#quota small, #quota code { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#quota summary { cursor: pointer; color: var(--blue); font-size: 13px; margin-top: 10px; }
+#quota details > small, #quota code, #quota-held { margin-top: 6px; }
+#quota #quota-held { color: #8b5007; }

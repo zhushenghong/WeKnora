@@ -73,7 +73,7 @@ function openHistory(file) {
   };
 }
 
-export function createAccounts(cfg) {
+export function createAccounts(cfg, readQuota) {
   const tickets = new Map(), sessions = new Map();
   const history = openHistory(cfg.file);
   let exchanges = 0;
@@ -138,7 +138,7 @@ export function createAccounts(cfg) {
         case 'list': break;
         default: return send(400, {});
       }
-      return send(200, { recording: !!session.record, entries: history.list(owner) });
+      return send(200, { recording: !!session.record, entries: history.list(owner), quota: readQuota?.(owner) });
     },
     // 清空或暂停后，即使先前的上游请求晚到，也不能再写回已撤回的记录。
     writer(session, question) {

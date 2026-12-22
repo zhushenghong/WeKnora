@@ -222,13 +222,28 @@
   <p id="data-note">请勿提供姓名、手机号、订单号或其他个人信息。</p>
   <h3>隐私与数据使用</h3>
   <p id="policy">蓝峰晟图使用网络地址限制访问频率。请只提供公开商品信息。</p>
-  <p id="identity-note" hidden>微信登录使用处理过的用户标识区分客户并限制提问次数，无需手机号。登录有效期 2 小时。主动开启后保留最近 30 天内的 50 条问答，可在「咨询历史」暂停或清空。清空仅删除小蓝历史，不影响上游服务记录。</p>
+  <p id="identity-note" hidden>微信登录有效期 2 小时，无需手机号。为管理额度，系统按处理过的账号编号记录日期、AI 请求次数和 Token 用量，保留最近 30 个自然日，不包含问答内容。咨询历史需主动开启，保留 30 天内最近 50 条。暂停或清空历史不会重置额度，也不删除上游服务记录。</p>
   <p id="provider" hidden></p>
   <button id="privacy-contact" hidden>联系人工处理隐私请求</button>
   <form method="dialog"><button>知道了</button></form>
 </dialog>
 <dialog id="profile" aria-labelledby="profile-heading">
   <h2 id="profile-heading">微信登录</h2>
+  <section id="quota" aria-labelledby="quota-title" hidden>
+    <div><strong id="quota-title">今日 AI 额度</strong><small>北京时间零点恢复</small></div>
+    <div class="balance">
+      <div><small>剩余咨询次数</small><strong id="quota-calls"></strong></div>
+      <div><small>剩余 Token</small><strong id="quota-tokens"></strong></div>
+    </div>
+    <small id="quota-used"></small>
+    <small id="quota-held" hidden></small>
+    <details>
+      <summary>用量说明与账号编号</summary>
+      <small>仅统计云端问答，输入包含模型收到的提示和参考资料。本地回复和下载证书不扣每日额度。全站额度用完时也会暂停 AI 咨询。</small>
+      <small>如需调整额度，请联系客服并提供账号编号。</small>
+      <code id="quota-account"></code>
+    </details>
+  </section>
   <p id="account-status" role="status"></p>
   <button id="sign-in" hidden>前往微信登录</button>
   <button id="record" hidden>开启本次记录</button>

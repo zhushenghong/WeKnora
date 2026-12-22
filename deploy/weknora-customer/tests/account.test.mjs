@@ -122,7 +122,11 @@ test('默认不记录，主动开启后过滤敏感问题，跨账号不可读�
   const { login, history, ask, post } = await setup(t);
   const a = await login(), b = await login('second_user');
   await ask(a);
-  assert.deepEqual((await history(a)).data, { recording: false, entries: [] });
+  {
+    const { recording, entries, quota } = (await history(a)).data;
+    assert.deepEqual({ recording, entries }, { recording: false, entries: [] });
+    assert.equal(quota.calls, 0);
+  }
   assert.equal((await history(a, 'enable')).data.recording, true);
   await ask(a, '手机 13800138000');
   await ask(a, '订单ABC-001');
@@ -139,7 +143,11 @@ test('默认不记录，主动开启后过滤敏感问题，跨账号不可读�
   assert.equal((await history(again)).data.recording, false);
   assert.equal((await history(again)).data.entries.length, 1);
   await history(again, 'clear');
-  assert.deepEqual((await history(a)).data, { recording: false, entries: [] });
+  {
+    const { recording, entries, quota } = (await history(a)).data;
+    assert.deepEqual({ recording, entries }, { recording: false, entries: [] });
+    assert.equal(quota.calls, 0);
+  }
   await history(a, 'logout');
   assert.equal((await history(a)).status, 401);
   assert.equal((await ask(a)).status, 401);

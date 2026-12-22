@@ -1,3 +1,4 @@
+import { openQuota, quotaFile } from './quota.mjs';
 import { accountSettings, createAccounts } from './customer-account.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -293,7 +294,7 @@ async function checkTrialAnswer(answer, refs, searched, endpoint, headers, signa
 
 const shanghaiDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 
-async function weknora(cfg, session, query) {
+async function weknora(cfg, session, query, charge) {
   const headers = {
     'Content-Type': 'application/json',
     Origin: cfg.origin,
@@ -316,11 +317,17 @@ async function weknora(cfg, session, query) {
     return res;
   };
   if (!session.id) {
-    const created = await (await post('/sessions', {})).json();
-    if (!created.success || !validId(created.data?.id) || !created.data.sig)
-      throw Error('no_session');
-    session.id = created.data.id;
-    session.sig = created.data.sig;
+    try {
+      const created = await (await post('/sessions', {})).json();
+      if (!created.success || !validId(created.data?.id) || !created.data.sig)
+        throw Error('no_session');
+      session.id = created.data.id;
+      session.sig = created.data.sig;
+    } catch (error) {
+      // 会话未建成，问题还没有发给模型。
+      charge?.cancel();
+      throw error;
+    }
   }
   headers['X-Embed-Session'] = session.sig;
   const stream = await post('/knowledge-chat/' + session.id, {
@@ -347,6 +354,9 @@ async function weknora(cfg, session, query) {
       if (!line.startsWith('data:')) continue;
       const event = JSON.parse(line.slice(5));
       const kind = event.response_type;
+      // 完成事件携带的是本轮总量。即使稍后的公开资料校验拦截回答，模型也已产生用量。
+      if (kind === 'complete' && charge && !charge.finish(event))
+        console.warn(JSON.stringify({ trace: cfg.trace, reason: 'usage_missing' }));
       // 快速问答也会发送工具进度。仅接收本地知识检索，工具输出永不转给访客。
       if (cfg.mode === 'trial' && ['tool_call', 'tool_result'].includes(kind)) {
         const data = event.data;
@@ -413,7 +423,11 @@ async function readBody(req) {
 }
 
 export function createApp(cfg) {
-  const accounts = cfg.account && createAccounts(cfg.account);
+  const quota = cfg.pdf ? openQuota(cfg.quotaFile || ':memory:', {
+    get siteCalls() { return cfg.daily; },
+    get userMinute() { return cfg.perMinute; },
+  }) : undefined;
+  const accounts = cfg.account && createAccounts(cfg.account, quota?.personal);
   const contact = Boolean(cfg.human || cfg.phone);
   function limit(key, max) {
     const now = Date.now();
@@ -458,7 +472,7 @@ export function createApp(cfg) {
           body.historyFailed = true;
         }
       }
-      if (cfg.mode === 'trial' && status >= 400 && body.human) {
+      if (cfg.mode === 'trial' && status >= 400 && body.human && !body.quotaExceeded) {
         const text =
           {
             409: '这次咨询已过期或正在处理中，请稍后重新提问。',
@@ -560,7 +574,7 @@ export function createApp(cfg) {
       if (!session && (cfg.account?.mode === 'required' || req.headers.authorization))
         return send(401, { text: '请在微信小程序中重新登录后咨询。', conversation: null });
       const seconds = limit('ip:' + ip, cfg.perMinute) ||
-        (session && limit('user:' + session.owner, cfg.perMinute));
+        (session && limit('user:' + session.owner, quota.minute(session.owner)));
       if (seconds) {
         if (!cfg.pdf) return send(429, handoff('提问过于频繁，请稍后再试或联系人工。'));
         res.setHeader('Retry-After', seconds);
@@ -624,13 +638,13 @@ export function createApp(cfg) {
         today = day;
         calls = 0;
       }
-      if (trial && calls >= cfg.daily)
+      if (!quota && trial && calls >= cfg.daily)
         return send(429, {
           text: '今日 AI 试用次数已用完，请明天再来。',
           human: false,
           conversation: null,
         });
-      if (calls >= cfg.daily || active >= cfg.concurrent || (!visitor && visitors.size >= 2000))
+      if ((!quota && calls >= cfg.daily) || active >= cfg.concurrent || (!visitor && visitors.size >= 2000))
         return send(429, fallback());
       const current = visitor || { owner };
       current.until = now + 1200000;
@@ -648,7 +662,7 @@ export function createApp(cfg) {
           });
           await previousTurn;
           const remaining = cfg.timeout - (Date.now() - now);
-          if (res.destroyed || remaining < 5500 || calls >= cfg.daily) {
+          if (res.destroyed || remaining < 5500 || (!quota && calls >= cfg.daily)) {
             visitors.delete(key);
             return send(429, fallback());
           }
@@ -689,7 +703,6 @@ export function createApp(cfg) {
           return send(200, { text: turn.ask, human: false, conversation: key });
         }
         query = turn.question || query;
-        calls++;
         // 短追问带上最近一次明确提问，仍需本轮重新检索并核验来源。
         const followUp =
           trial &&
@@ -731,8 +744,25 @@ export function createApp(cfg) {
           prompt = query + '（顾客可能只记得简称或读音。请检索公开商品表中可能匹配的商品行，' +
             '检索参考词为“' + search.terms + '”。不要猜测具体配置、价格或证书，等顾客确认。）';
         }
+        // 队列出队后再检查预算。问候、转人工、纯本地选项和证书澄清都不会消耗每日额度。
+        const charge = quota && quota.reserve(owner);
+        if (charge?.reason) {
+          visitors.delete(key);
+          const message = {
+            userCalls: '您今天的 AI 咨询次数已用完。',
+            userTokens: '您今天的 AI Token 额度已用完。',
+            siteCalls: '今天的 AI 咨询名额已用完。',
+            siteTokens: '今天的 AI 服务额度已用完。',
+          }[charge.reason];
+          return send(429, {
+            text: message + '北京时间零点恢复。' + (canContact
+              ? '如需继续咨询，请点「联系人工」。' : '如需帮助，请联系销售人员。'),
+            quotaExceeded: true, human: Boolean(canContact), conversation: null,
+          });
+        }
+        if (!quota) calls++;
         const { pending, state, selection: choices, ...result } = await weknora(
-          { ...upstream, question: query, search, selected: current.selected }, current, prompt);
+          { ...upstream, trace, question: query, search, selected: current.selected }, current, prompt, charge);
         current.selection = choices;
         if (trial && !result.human && !followUp) current.topic = query;
         if (cfg.pdf && followUp) current.topic = productTopic(current.topic, query);
@@ -769,6 +799,7 @@ export function createApp(cfg) {
   const sweep = setInterval(() => {
     try {
       accounts?.sweep();
+      if (quota) quota.sweep();
     } catch {
       console.warn(JSON.stringify({ reason: 'history_cleanup' }));
     }
@@ -779,6 +810,7 @@ export function createApp(cfg) {
   server.on('close', () => {
     clearInterval(sweep);
     accounts?.close();
+    if (quota) quota.close();
   });
   return server;
 }
@@ -789,6 +821,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ? JSON.parse(readFileSync(new URL('./published/catalog.json', import.meta.url), 'utf8'))
     : null;
   const cfg = settings(env, catalog);
+  if (cfg.pdf) cfg.quotaFile = quotaFile();
   if (cfg.pdf) cfg.originals = publicOriginals(new URL('./published/approved-pdfs/', import.meta.url));
   if (cfg.mode === 'trial' && !cfg.excel) {
     // 旧试用包不含报价表，继续转销售。文件损坏时阻止新版本启动，避免误报。

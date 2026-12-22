@@ -79,7 +79,7 @@ const trial = {
   BACKUP_PHONE: '',
 };
 const mergedId = '12345678-1234-1234-1234-123456789012';
-async function harness(t, mode = 'live', fixture, account) {
+async function harness(t, mode = 'live', fixture, account, extra = {}) {
   const spreadsheet = ['excel', 'excel_pdf'].includes(mode);
   let fresh = 0;
   const seen = [];
@@ -152,7 +152,7 @@ async function harness(t, mode = 'live', fixture, account) {
         const { refs, answer } = fixture(q);
         res.write(event({ response_type: 'references', knowledge_references: refs }));
         res.write(event({ response_type: 'answer', content: answer }));
-        return res.end(event({ response_type: 'complete', done: true }));
+        return res.end(event({ response_type: 'complete', done: true, usage: { prompt_tokens: 30, completion_tokens: 10, total_tokens: 40 } }));
       }
       if (q !== '无证据')
         res.write(
@@ -222,7 +222,9 @@ async function harness(t, mode = 'live', fixture, account) {
       );
       res.write(bytes.subarray(0, bytes.indexOf('支') + 1));
       res.write(bytes.subarray(bytes.indexOf('支') + 1));
-      res.end(q === '断流' ? '' : event({ response_type: 'complete', done: true }));
+      const usage = { prompt_tokens: 30, completion_tokens: 10, total_tokens: 40 };
+      const fields = q === '未上报' ? {} : { usage, data: { usage } };
+      res.end(q === '断流' ? '' : event({ response_type: 'complete', done: true, ...fields }));
     }),
     t,
   );
@@ -237,7 +239,7 @@ async function harness(t, mode = 'live', fixture, account) {
           },
           null,
         );
-  const cfg = { ...opts, account, upstream, timeout: spreadsheet ? 10000 : 3000, perMinute: 100 };
+  const cfg = { ...opts, account, ...extra, upstream, timeout: spreadsheet ? 10000 : 3000, perMinute: 100 };
   const base = await listen(createApp(cfg), t);
   const request = async (body, origin = env.SITE_ORIGIN) => {
     const r = await fetch(base + '/ask', {
@@ -813,4 +815,93 @@ test('登录用户的模型会话只允许本人追问，其他访客不能读�
   assert.equal(entries.length, 2);
   assert.equal(entries[0].question, '内存呢');
   assert.doesNotMatch(JSON.stringify(entries), /private-|上次问的是|kb_id/);
+});
+
+async function quotaHarness(t) {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { openQuota } = await import('../quota.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'xiaolan-daily-'));
+  const path = join(dir, 'usage.sqlite');
+  const { base, prompts, cfg, seen } = await harness(t, 'excel_pdf', undefined, {
+    mode: 'optional', appid: 'test', key: 't'.repeat(64), file: ':memory:',
+    exchange: async (_, code) => 'test_openid_' + code,
+  }, { quotaFile: path, phone: env.BACKUP_PHONE });
+  const admin = openQuota(path);
+  t.after(() => { admin.close(); rmSync(dir, { recursive: true, force: true }); });
+  const post = async (url, data, token, ip = '192.0.2.1') => {
+    const response = await fetch(base + url, {
+      method: 'POST', body: JSON.stringify(data),
+      headers: { origin: cfg.origin, 'content-type': 'application/json', 'x-real-ip': ip,
+        ...(token ? { authorization: 'Bearer ' + token } : {}) },
+    });
+    return { status: response.status, data: await response.json() };
+  };
+  const login = async code => {
+    const ticket = await post('/wx/login', { code });
+    return (await post('/wx/session', ticket.data)).data.token;
+  };
+  return {
+    admin, prompts, seen, login,
+    ask: (token, text, ip) => post('/ask', { text }, token, ip),
+    read: async (token, action = 'list') => (await post('/wx/history', { action }, token)).data.quota,
+  };
+}
+
+test('并发排队在调用模型前检查剩余次数，换 IP、清空历史和再次登录不重置', async t => {
+  const { admin, login, read, ask, prompts, seen } = await quotaHarness(t);
+  admin.set({ userCalls: 1 });
+  const a = await login('first_user'), b = await login('other_user');
+  const replies = await Promise.all([ask(a, '并行咨询1'), ask(a, '并行咨询2')]);
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 429]);
+  assert.equal(prompts.length, 1);
+  assert.equal(seen.length, 2);
+  assert.equal((await read(a, 'clear')).total, 40);
+  const same = await login('first_user');
+  const denied = await ask(same, '比较配置', '192.0.2.2');
+  assert.equal(denied.status, 429);
+  assert.equal(denied.data.human, true);
+  assert.match(denied.data.text, /咨询次数.*零点.*联系人工/);
+  assert.equal((await ask(same, '你好')).status, 200);
+  assert.equal((await read(same)).calls, 1);
+  assert.equal((await read(b)).calls, 0);
+  assert.equal((await ask(b, '比较配置')).status, 200);
+  assert.equal(admin.report().site.total, 80);
+});
+
+test('个人和全站 Token 额度按真实用量分别执行，浏览器访客也占全站额度', async t => {
+  const { admin, login, ask, read, prompts } = await quotaHarness(t);
+  admin.set({ userTokens: 39, siteTokens: 80 });
+  const a = await login('first_user'), b = await login('other_user');
+  assert.equal((await ask(a, '无证据')).status, 200);
+  const user = await read(a);
+  assert.equal(user.input, 30);
+  assert.equal(user.output, 10);
+  assert.equal(user.remainingTokens, 0);
+  assert.equal(user.total, 40);
+  assert.equal(user.siteTokens, undefined);
+  assert.match((await ask(a, '再问一次')).data.text, /Token/);
+  assert.equal((await ask(null, '比较配置')).status, 200);
+  assert.equal((await ask(b, '比较配置')).status, 429);
+  assert.equal((await ask(null, '比较配置')).status, 429);
+  assert.equal((await ask(null, '有现货吗')).status, 200);
+  assert.equal((await read(b)).calls, 0);
+  assert.equal(prompts.length, 2);
+});
+
+test('未上报和断流保留暂占，后台提升单个账号额度立即生效', async t => {
+  const { admin, login, ask, read } = await quotaHarness(t);
+  admin.set({ userTokens: 40000 });
+  const a = await login('first_user');
+  await ask(a, '未上报');
+  await ask(a, '断流');
+  const user = await read(a);
+  assert.equal(user.total, 0);
+  assert.equal(user.unknown, 2);
+  assert.equal(user.held, 40000);
+  assert.equal((await ask(a, '比较配置')).status, 429);
+  admin.set({ userTokens: 60000 }, user.account);
+  assert.equal((await ask(a, '比较配置')).status, 200);
+  assert.equal((await read(a)).remainingTokens, 19960);
 });

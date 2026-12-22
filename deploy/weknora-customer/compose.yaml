@@ -135,6 +135,7 @@ services:
     volumes:
       - ./server.mjs:/srv/server.mjs:ro
       - ./customer-account.mjs:/srv/customer-account.mjs:ro
+      - ./quota.mjs:/srv/quota.mjs:ro
       # 镜像内 /home/node 归 node 用户所有，历史不与网页或知识库共享。
       - consultations:/home/node
       - ./rules.mjs:/srv/rules.mjs:ro
